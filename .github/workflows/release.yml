@@ -125,8 +125,8 @@ jobs:
           case ${{ matrix.kind }} in
             deb) apt-get update && apt-get install --yes xvfb xdotool imagemagick dbus xauth ;;
             rpm) dnf install --assumeyes xorg-x11-server-Xvfb xdotool ImageMagick dbus-daemon xauth ;;
-            # What a desktop has anyway.
-            appimage) pacman -Syu --noconfirm xorg-server-xvfb xdotool imagemagick dbus xorg-xauth mesa ttf-dejavu ;;
+            # What a desktop has anyway. Without shared-mime-info GTK can't read its icons and stops.
+            appimage) pacman -Syu --noconfirm xorg-server-xvfb xdotool imagemagick dbus xorg-xauth mesa ttf-dejavu shared-mime-info ;;
           esac
       - run: xvfb-run --auto-servernum --server-args="-screen 0 1200x900x24" dbus-run-session packaging/test.sh ${{ matrix.kind }} installers/${{ matrix.file }}
       - if: always()
