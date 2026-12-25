@@ -1,0 +1,155 @@
+name: Installers
+
+# A version tag builds, tests and publishes a release. A pull request that
+# changes packaging does the same without publishing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - app/package.json
+      - app/scripts/**
+      - app/src-tauri/**
+      - packaging/**
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The tag must match the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "Tag $GITHUB_REF_NAME, version $version"
+          [ "$GITHUB_REF_NAME" = "v$version" ]
+
+  tests:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest system, so the result also runs on newer ones.
+          - { name: linux, os: ubuntu-22.04, bundles: "deb,rpm,appimage" }
+          - { name: macos-apple-silicon, os: macos-latest, bundles: dmg }
+          - { name: macos-intel, os: macos-15-intel, bundles: dmg }
+          - { name: windows, os: windows-latest, bundles: nsis }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      SHOTS: ${{ github.workspace }}/screenshots
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xdg-utils
+      - run: npm ci
+        working-directory: app
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # See docs/releasing.md. Without these secrets the installers aren't signed.
+      - run: npm run package -- --bundles ${{ matrix.bundles }}
+        working-directory: app
+        env:
+          APPLE_CERTIFICATE: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ github.ref_type == 'tag' && secrets.APPLE_TEAM_ID || '' }}
+          WINDOWS_SIGN_COMMAND: ${{ github.ref_type == 'tag' && secrets.WINDOWS_SIGN_COMMAND || '' }}
+      - name: Collect the installers
+        shell: bash
+        run: |
+          mkdir installers
+          cp target/release/bundle/*/*.{deb,rpm,AppImage,dmg,exe} installers/ 2>/dev/null || true
+          ls -l installers
+          [ -n "$(ls installers)" ]
+      - if: runner.os == 'macOS'
+        run: packaging/test.sh dmg installers/*.dmg
+      - if: runner.os == 'Windows'
+        run: packaging/test.ps1 (Get-Item installers\*.exe).FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.name }}
+          path: installers
+          if-no-files-found: error
+      - if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshot-${{ matrix.name }}
+          path: screenshots
+          if-no-files-found: ignore
+
+  # Fresh systems, so a package that forgets to ask for a library fails here.
+  linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: deb, image: "ubuntu:24.04", file: "*.deb" }
+          - { kind: rpm, image: "fedora:latest", file: "*.rpm" }
+          - { kind: appimage, image: "archlinux:latest", file: "*.AppImage" }
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: ${{ matrix.image }}
+    env:
+      SHOTS: ${{ github.workspace }}/screenshots
+      # Containers can't mount the AppImage.
+      APPIMAGE_EXTRACT_AND_RUN: 1
+      HOME: /root
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-linux
+          path: installers
+      - name: Add a screen
+        run: |
+          case ${{ matrix.kind }} in
+            deb) apt-get update && apt-get install --yes xvfb xdotool imagemagick dbus xauth ;;
+            rpm) dnf install --assumeyes xorg-x11-server-Xvfb xdotool ImageMagick dbus-daemon xauth ;;
+            # What a desktop has anyway.
+            appimage) pacman -Syu --noconfirm xorg-server-xvfb xdotool imagemagick dbus xorg-xauth mesa ttf-dejavu ;;
+          esac
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1200x900x24" dbus-run-session packaging/test.sh ${{ matrix.kind }} installers/${{ matrix.file }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshot-${{ matrix.kind }}
+          path: screenshots
+          if-no-files-found: ignore
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, tests, build, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - run: sha256sum -- * | tee SHA256SUMS
+        working-directory: installers
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes installers/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -7,6 +7,7 @@ mod update;
 
 use std::path::PathBuf;
 
+use multidock_core::appimage;
 use multidock_core::paths::Paths;
 use tauri::{Manager, WindowEvent};
 
@@ -23,6 +24,10 @@ fn main() {
         .manage(App { paths: Paths::from_system().map_err(|error| error.to_string()) })
         .setup(|app| {
             tray::create(app.handle());
+            // Puts an AppImage's command where terminals can use it.
+            if let Ok(paths) = &app.state::<App>().paths {
+                let _ = multidock(paths);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -59,12 +64,16 @@ fn main() {
 }
 
 /// The `multidock` command, installed next to the app.
-fn multidock() -> Result<PathBuf, String> {
+fn multidock(paths: &Paths) -> Result<PathBuf, String> {
     let name = format!("multidock{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
+    let found = std::env::current_exe()
         .ok()
         .map(|app| app.with_file_name(&name))
         .filter(|path| path.is_file())
         .or_else(|| which::which("multidock").ok())
-        .ok_or_else(|| "The multidock command is missing. Install Multidock again.".to_string())
+        .ok_or_else(|| "The multidock command is missing. Install Multidock again.".to_string())?;
+    if appimage::is_running() {
+        return appimage::keep_command(paths, &found).map_err(|error| error.to_string());
+    }
+    Ok(found)
 }

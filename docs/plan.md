@@ -20,7 +20,9 @@ docs/
 - **Sign-in pages** of agents that follow the `BROWSER` variable open in a private window with a temporary profile, so a browser already signed in to one account can't sign in another. Without a suitable browser nothing opens, and the agent shows its link instead.
 - **The app** opens command-line agents in the user's terminal, which runs the `multidock` command. Its first check happens in the app, so most problems show there. On macOS the built-in terminal only opens files, so the app writes one whose first line names `multidock` as its interpreter. No shell reads the arguments.
 - **The account row** is drawn by `multidock` on Linux and macOS, which runs the agent in a terminal of its own, one row shorter, and moves its output down. It adjusts positions, sizes and mouse reports, and drops Ctrl+Z. Windows has only the window title.
-- **Updates**: the app asks GitHub for the newest release when it opens and then once a day. It shows a notice with a link. It installs nothing by itself. Stage 5 adds the releases.
+- **Updates**: the app asks GitHub for the newest release when it opens and then once a day. It shows a notice with a link. It installs nothing by itself.
+- **Packages** hold the app and the `multidock` command. An AppImage's files disappear when the app closes, so the app keeps a copy of the command in its data folder. Agents and terminals never get the AppImage's own variables.
+- **Uninstalling** keeps account data. `multidock remove-data` deletes it after asking, and so does a tick box in the Windows uninstaller.
 - **API keys** go in the system keychain and are handed to the agent as a variable at launch. Processes of the same user may be able to read it there.
 - **Sessions** are recorded with process ID and start time, so `stop` never ends an unrelated process that reused the number.
 - **Logins** are never opened. `doctor` asks the agent's own status command where it has one, and otherwise says unknown. A saved login can still have expired.
@@ -44,7 +46,7 @@ docs/
 | 4. Container mode | Docker and Podman for command-line agents | A session cannot read another account or an unmounted file. No fallback to Profile mode |
 | 5. Installers | Packages for all three systems, GitHub Actions, README | Install, launch and uninstall on each system |
 
-From stage 2, GitHub Actions runs the unit and fake-agent tests on all three systems, so path mistakes show early. That proves our own code there, not the real agents.
+From stage 2, GitHub Actions runs the unit and fake-agent tests on all three systems, so path mistakes show early. Stage 5 comes before stage 4, as the owner chose on 25 December 2026. That proves our own code there, not the real agents.
 
 ## Risks
 

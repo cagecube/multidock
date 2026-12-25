@@ -215,6 +215,20 @@ impl<'a> Accounts<'a> {
         })
     }
 
+    /// Deletes every account, its keys, and everything else Multidock saved.
+    /// Call only after the user has confirmed it.
+    pub fn delete_everything(store: &dyn KeyStore, paths: Paths) -> Result<()> {
+        // Checked first, so nothing is deleted while an agent still runs.
+        if let Some(session) = Sessions::new(&paths).list()?.into_iter().next() {
+            return Err(Error::AccountBusy(session.account));
+        }
+        let accounts = Accounts::new(&paths);
+        for account in accounts.list()? {
+            accounts.delete(store, &account.name, &accounts.removal(&account.name)?)?;
+        }
+        paths.remove()
+    }
+
     fn update(&self, account_name: &str, edit: impl FnOnce(&mut Account)) -> Result<()> {
         name::folder_for(account_name)?;
         self.change(|accounts| {
@@ -289,6 +303,30 @@ mod tests {
         assert!(matches!(accounts.create("client-a", Isolation::Profile), Err(Error::AccountExists(_))));
         assert_eq!(accounts.get("CLIENT_A").unwrap().name, "Client A");
         assert!(matches!(accounts.get("Other"), Err(Error::UnknownAccount(_))));
+    }
+
+    #[test]
+    fn deletes_everything_except_files_of_others() {
+        let (_guard, paths) = open();
+        let store = FakeKeychain::default();
+        let catalog = Catalog::built_in().unwrap();
+        let root = paths.root().to_path_buf();
+        for name in ["Work", "Home"] {
+            Accounts::new(&paths).create(name, Isolation::Profile).unwrap();
+            let codex = catalog.get("codex").unwrap();
+            Accounts::new(&paths).set_key(&store, name, codex, "OPENAI_API_KEY", "secret").unwrap();
+            paths.prepare_agent_data(name, "codex").unwrap();
+        }
+        fs::write(root.join("mine.txt"), "").unwrap();
+        Accounts::delete_everything(&store, paths).unwrap();
+        assert!(store.0.borrow().is_empty());
+        let left: Vec<_> =
+            fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["mine.txt"]);
+
+        fs::remove_file(root.join("mine.txt")).unwrap();
+        Accounts::delete_everything(&store, Paths::open(root.clone()).unwrap()).unwrap();
+        assert!(!root.exists());
     }
 
     #[test]

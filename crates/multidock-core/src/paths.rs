@@ -5,6 +5,9 @@ use crate::{Error, Result, name};
 
 pub const HOME_VARIABLE: &str = "MULTIDOCK_HOME";
 
+/// On Windows, the app itself is installed in a folder called `Multidock` there.
+const FOLDER: &str = if cfg!(windows) { "multidock-data" } else { "multidock" };
+
 /// Where Multidock keeps its own files and every account's data.
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -16,7 +19,7 @@ impl Paths {
     pub fn from_system() -> Result<Self> {
         match std::env::var_os(HOME_VARIABLE).filter(|value| !value.is_empty()) {
             Some(value) => Self::open(PathBuf::from(value)),
-            None => Self::open(dirs::data_local_dir().ok_or(Error::NoDataFolder)?.join("multidock")),
+            None => Self::open(dirs::data_local_dir().ok_or(Error::NoDataFolder)?.join(FOLDER)),
         }
     }
 
@@ -63,6 +66,35 @@ impl Paths {
         let data = account.join(name::folder_for(agent_id)?);
         private_folder(&data)?;
         Ok(data)
+    }
+
+    /// Deletes everything Multidock wrote, and the folder itself unless the user
+    /// keeps something else in it. The accounts must have been deleted first.
+    pub(crate) fn remove(self) -> Result<()> {
+        for entry in fs::read_dir(&self.root).map_err(Error::io(&self.root))? {
+            let path = entry.map_err(Error::io(&self.root))?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let ours = matches!(
+                name.as_str(),
+                "accounts" | "sessions" | "agents" | "bin" | "accounts.json" | "settings.json"
+            ) || name.ends_with(".lock")
+                || name.ends_with(".command");
+            if !ours {
+                continue;
+            }
+            // A link is removed itself, never what it points to.
+            let removed = match fs::symlink_metadata(&path) {
+                Ok(found) if found.is_dir() => fs::remove_dir_all(&path),
+                _ => fs::remove_file(&path),
+            };
+            removed.map_err(Error::io(&path))?;
+        }
+        match fs::remove_dir(&self.root) {
+            Err(error) if error.kind() != std::io::ErrorKind::DirectoryNotEmpty => {
+                Err(Error::io(&self.root)(error))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Holds a lock that other Multidock processes respect until it is dropped.

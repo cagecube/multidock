@@ -122,6 +122,7 @@ impl Terminal {
     pub fn open(&self, paths: &Paths, multidock: &Path, request: &Request) -> Result<()> {
         let failed = |source| Error::TerminalFailed { terminal: self.name, source };
         let mut command = self.command(paths, multidock, request)?;
+        command.env_clear().envs(crate::environment::inherited());
         // The Windows console is a new window for the program itself, which uses it.
         if self.id != "console" {
             command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -151,7 +152,7 @@ impl Terminal {
             // Two starts at once may share a file only if they do the same.
             let action = if request.args.is_empty() { "start" } else { "sign-in" };
             let file = paths.root().join(format!("{action}-{name}-{}.command", request.agent));
-            write_runnable(&file, &request.to_file(multidock)?)?;
+            write_runnable(&file, request.to_file(multidock)?.as_bytes())?;
             command.arg(file);
         } else {
             command.args(self.before).arg(multidock).args(request.args());
@@ -161,8 +162,8 @@ impl Terminal {
 }
 
 /// Writes a file that only the current user can read and run.
-pub(crate) fn write_runnable(path: &Path, text: &str) -> Result<()> {
-    crate::paths::write_private(path, text.as_bytes())?;
+pub(crate) fn write_runnable(path: &Path, content: &[u8]) -> Result<()> {
+    crate::paths::write_private(path, content)?;
     #[cfg(unix)]
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .map_err(Error::io(path))?;
@@ -202,7 +203,8 @@ mod tests {
     fn a_request_file_reads_back_unchanged() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("x.command");
-        write_runnable(&file, &request().to_file(Path::new("/opt/multidock")).unwrap()).unwrap();
+        let text = request().to_file(Path::new("/opt/multidock")).unwrap();
+        write_runnable(&file, text.as_bytes()).unwrap();
         assert_eq!(Request::from_file(&file).unwrap(), request());
         assert!(request().to_file(Path::new("/opt/my apps/multidock")).is_err());
     }

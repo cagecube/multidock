@@ -47,7 +47,7 @@ fn save(folder: &Path, multidock: &Path, request: &Request, agent: &Agent) -> Re
 #[cfg(target_os = "macos")]
 fn save(folder: &Path, multidock: &Path, request: &Request, agent: &Agent) -> Result<PathBuf> {
     let file = folder.join(format!("{} - {}.command", request.account, agent.id));
-    crate::terminal::write_runnable(&file, &request.to_file(multidock)?)?;
+    crate::terminal::write_runnable(&file, request.to_file(multidock)?.as_bytes())?;
     Ok(file)
 }
 
