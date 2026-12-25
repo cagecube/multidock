@@ -232,3 +232,53 @@ fn doctor_names_removed_variables_but_never_their_values() {
     assert!(text.contains("ANTHROPIC_API_KEY") && !text.contains("inherited-secret"), "{text}");
     assert!(text.contains("isn't a sandbox"));
 }
+
+/// Runs `multidock` the way an agent does, with stand-ins for the browsers.
+#[cfg(target_os = "linux")]
+#[test]
+fn sign_in_pages_open_only_in_a_private_window() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut setup = Setup::new();
+    let script = |name: &str, body: &str| {
+        let file = setup.path("bin").join(name);
+        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let save = |name: &str| {
+        let file = setup.path("out").join(name);
+        format!("printf '%s\\n' \"$BROWSER\" \"$@\" > '{0}.new'; mv '{0}.new' '{0}'", file.display())
+    };
+    script("google-chrome", &save("private"));
+    script("xdg-open", &save("normal"));
+    script("xdg-settings", "echo google-chrome.desktop");
+    setup.start("claude", "Work");
+    let report = setup.report("claude", "Work");
+    let env = report["env"].as_object().unwrap();
+
+    let open = |link: &str, name: &str| {
+        let output = Command::new(env["BROWSER"].as_str().unwrap())
+            .arg(link)
+            .env_clear()
+            .envs(env.iter().map(|(name, value)| (name, value.as_str().unwrap())))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+        let file = setup.path("out").join(name);
+        wait_until(name, || file.exists());
+        let text = fs::read_to_string(file).unwrap();
+        text.lines().map(String::from).collect::<Vec<_>>()
+    };
+    let link = "https://claude.ai/oauth/authorize?a=1&b=$(x)";
+    let private = open(link, "private");
+    assert!(private.contains(&"--incognito".to_string()));
+    assert_eq!(private.last().unwrap(), link);
+    assert!(!setup.path("out").join("normal").exists());
+    let profile = private.iter().find_map(|arg| arg.strip_prefix("--user-data-dir=")).unwrap();
+    wait_until("the profile to be deleted", || !Path::new(profile).exists());
+
+    fs::remove_file(setup.path("out").join("private")).unwrap();
+    let normal = open("https://example.com/docs", "normal");
+    assert_ne!(normal[0], env["BROWSER"].as_str().unwrap(), "xdg-open would come back here");
+    assert_eq!(normal[1], "https://example.com/docs");
+    assert!(!setup.path("out").join("private").exists());
+}

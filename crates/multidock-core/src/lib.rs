@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod agent;
+pub mod browser;
 pub mod environment;
 mod error;
 pub mod keys;

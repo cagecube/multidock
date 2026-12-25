@@ -7,6 +7,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use multidock_core::account::{Account, Accounts, Isolation};
 use multidock_core::agent::{Catalog, SYSTEM};
+use multidock_core::browser::{self, PrivateBrowser};
 use multidock_core::keys::SystemKeychain;
 use multidock_core::launch::{Launcher, Outcome};
 use multidock_core::paths::Paths;
@@ -51,6 +52,11 @@ enum Commands {
 }
 
 fn main() -> ExitCode {
+    // Agents run `multidock <link>` to open a web page.
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some(link) = browser::requested_link(&args) {
+        return open_link(&link);
+    }
     let result = match Cli::parse().command {
         Commands::Run { agent, account, project, args } => run(&agent, &account, project, &args),
         Commands::List => list(),
@@ -61,6 +67,19 @@ fn main() -> ExitCode {
         eprintln!("multidock: {}", printable(&error.to_string()));
         ExitCode::FAILURE
     })
+}
+
+fn open_link(link: &str) -> ExitCode {
+    match browser::open(link) {
+        Ok(true) => {}
+        // Reporting failure would make some agents open a normal window instead.
+        Ok(false) => eprintln!(
+            "multidock: No browser that can open a private window was found. \
+             Open the sign-in link in a private window yourself."
+        ),
+        Err(error) => eprintln!("multidock: Couldn't open the link: {error}"),
+    }
+    ExitCode::SUCCESS
 }
 
 fn run(agent: &str, account: &str, project: Option<PathBuf>, args: &[OsString]) -> Result<ExitCode> {
@@ -88,7 +107,12 @@ fn run(agent: &str, account: &str, project: Option<PathBuf>, args: &[OsString]) 
     #[cfg(windows)]
     let _ = ctrlc::set_handler(|| {}); // Ctrl+C is for the agent, not for Multidock.
 
-    let launcher = Launcher { paths: &paths, catalog: &catalog, keys: &SystemKeychain };
+    let launcher = Launcher {
+        paths: &paths,
+        catalog: &catalog,
+        keys: &SystemKeychain,
+        link_opener: std::env::current_exe().ok(),
+    };
     let project = project.unwrap_or_else(|| PathBuf::from("."));
     let outcome = launcher.run(&account, agent, &project, args, |_| {
         let mut output = std::io::stdout();
@@ -173,6 +197,11 @@ fn doctor() -> Result<ExitCode> {
     );
     println!("{PROFILE_NOTICE}");
 
+    match PrivateBrowser::find() {
+        Some(browser) => println!("Sign-in pages: private window in {}", browser.name),
+        None => println!("Sign-in pages: no browser found that can open a private window"),
+    }
+
     println!("\nAgents");
     for agent in catalog.agents() {
         let state = if !agent.is_supported_on(SYSTEM) {
@@ -198,7 +227,12 @@ fn doctor() -> Result<ExitCode> {
     if accounts.is_empty() {
         println!("  None yet. \"multidock run <agent> <account>\" offers to create one.");
     }
-    let launcher = Launcher { paths: &paths, catalog: &catalog, keys: &SystemKeychain };
+    let launcher = Launcher {
+        paths: &paths,
+        catalog: &catalog,
+        keys: &SystemKeychain,
+        link_opener: std::env::current_exe().ok(),
+    };
     for account in &accounts {
         let mode = match account.isolation {
             Isolation::Profile => "Profile mode",

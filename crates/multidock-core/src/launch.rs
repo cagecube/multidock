@@ -8,7 +8,7 @@ use crate::agent::{Agent, Catalog, Kind, SYSTEM};
 use crate::keys::KeyStore;
 use crate::paths::{Paths, private_folder};
 use crate::session::{Session, Sessions};
-use crate::{Error, Result, environment, process};
+use crate::{Error, Result, browser, environment, process};
 
 const DESKTOP_START_LIMIT: Duration = Duration::from_secs(30);
 const STATUS_LIMIT: Duration = Duration::from_secs(20);
@@ -43,6 +43,8 @@ pub struct Launcher<'a> {
     pub paths: &'a Paths,
     pub catalog: &'a Catalog,
     pub keys: &'a dyn KeyStore,
+    /// The `multidock` command, which opens sign-in pages for agents.
+    pub link_opener: Option<PathBuf>,
 }
 
 impl Launcher<'_> {
@@ -84,6 +86,9 @@ impl Launcher<'_> {
         }
         for (name, value) in agent.env_for(data_text) {
             environment::set(&mut env, &name, value);
+        }
+        if let Some(opener) = self.link_opener.as_ref().filter(|_| !agent.sign_in_hosts.is_empty()) {
+            browser::redirect(&mut env, opener, &agent.sign_in_hosts);
         }
         let args = agent
             .args_for(data_text)
@@ -320,7 +325,12 @@ mod tests {
         }
 
         fn prepare(&self, account: &Account, agent: &Agent, args: &[&str]) -> Result<Launch> {
-            let launcher = Launcher { paths: &self.paths, catalog: &self.catalog, keys: &NoKeys };
+            let launcher = Launcher {
+                paths: &self.paths,
+                catalog: &self.catalog,
+                keys: &NoKeys,
+                link_opener: None,
+            };
             let args: Vec<OsString> = args.iter().map(OsString::from).collect();
             let inherited = [
                 ("PATH", "/bin"),
@@ -424,7 +434,8 @@ mod tests {
         let mut agent = setup.agent("claude");
         agent.command = vec!["multidock-no-such-program".into()];
         assert!(matches!(setup.prepare(&account, &agent, &[]), Err(Error::AgentNotFound { .. })));
-        let launcher = Launcher { paths: &setup.paths, catalog: &setup.catalog, keys: &NoKeys };
+        let launcher =
+            Launcher { paths: &setup.paths, catalog: &setup.catalog, keys: &NoKeys, link_opener: None };
         let missing = setup.folder.path().join("missing");
         let result = launcher.prepare(&account, &setup.agent("claude"), &missing, &[], []);
         assert!(matches!(result, Err(Error::InvalidProject(_))));

@@ -54,6 +54,10 @@ pub struct Agent {
     /// Variables that can carry an API key from the system keychain.
     #[serde(default)]
     pub api_key_env: Vec<String>,
+    /// Websites the agent signs in on, which open in a private window. Works only
+    /// if the agent opens links with the program in `BROWSER`.
+    #[serde(default)]
+    pub sign_in_hosts: Vec<String>,
     /// Arguments for a command that succeeds only when signed in.
     #[serde(default)]
     pub status_args: Vec<String>,
@@ -101,6 +105,12 @@ impl Agent {
         for name in self.env.keys().chain(&self.api_key_env) {
             if name.is_empty() || name.contains(['=', '\0']) {
                 return Err(format!("{name:?} is not a variable name"));
+            }
+        }
+        for host in &self.sign_in_hosts {
+            let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+            if host.is_empty() || !host.chars().all(plain) {
+                return Err(format!("{host:?} is not a website name such as example.com"));
             }
         }
         for name in self.env.keys() {
@@ -260,6 +270,8 @@ mod tests {
             "unknown_setting = 1",
             "api_key_env = [\"\"]",
             "api_key_env = [\"A=B\"]",
+            "sign_in_hosts = [\"https://example.com\"]",
+            "sign_in_hosts = [\"a.com,b.com\"]",
             "env = { MY_API_KEY = \"abc\" }",
         ] {
             assert!(Agent::parse("test", &format!("{CUSTOM}\n{extra}")).is_err(), "{extra}");

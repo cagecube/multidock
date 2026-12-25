@@ -87,6 +87,14 @@ Method: two empty folders per agent, all eight processes started together with a
 
 Reported on [macOS](https://github.com/anthropics/claude-code/issues/98549): the browser returns to whichever copy started first, not the one signing in. The workaround is to quit the other copies first. On Linux the installed app registers one handler for `claude://` links, with no account folder in it, so expect the same problem. Multidock should guide sign-in one account at a time.
 
+Command-line agents open sign-in in the default browser, which may already be signed in to another account. Multidock sets `BROWSER` to itself and opens their sign-in websites in a private window with a new, temporary browser profile. Private windows alone aren't enough, because all of a browser's private windows share one sign-in.
+
+- Tested on Linux with a Chromium browser: Claude Code, Codex and Grok each opened their sign-in page this way, two Claude Code accounts at once. No sign-in was completed. Firefox, Snap and Flatpak browsers are untested.
+- Codex and Grok use a library that follows `BROWSER` only on Linux, according to [its source](https://docs.rs/webbrowser/1.2.4/webbrowser/). On macOS and Windows they still open the default browser.
+- Claude Code on macOS and Windows is unverified.
+- Gemini's Google sign-in and the Claude desktop app are not covered.
+- Safari can't be told to open a private window, so another installed browser is used.
+
 ## Containers
 
 Tested with Docker 29.10.2 and a plain Alpine image, not with an agent inside:
