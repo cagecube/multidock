@@ -14,6 +14,8 @@ pub enum Error {
     AccountBusy(String),
     #[error("\"{0}\" changed since you confirmed deleting it. Check what will be removed again")]
     AccountChanged(String),
+    #[error("The accounts have changed meanwhile, so nothing was deleted. Try again")]
+    AccountsChanged,
     #[error("There is no agent called \"{id}\". Available agents: {available}")]
     UnknownAgent { id: String, available: String },
     #[error("The agent file {file} has a problem: {reason}")]

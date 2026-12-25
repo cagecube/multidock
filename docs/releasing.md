@@ -5,7 +5,7 @@
 
 GitHub Actions then runs all tests, builds the installers, installs, starts and uninstalls each one, and publishes them with a `SHA256SUMS` file. If any step fails, nothing is published. The app tells its users about the new version.
 
-A pull request that changes packaging builds and tests the installers too, without publishing.
+A pull request that changes the program builds and tests the installers too, without publishing.
 
 To build installers for your own system, run `npm ci && npm run package` in `app/`. They appear in `target/release/bundle/`.
 

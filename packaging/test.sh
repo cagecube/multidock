@@ -89,6 +89,9 @@ if [ -n "$command" ]; then
   "$command" remove-data --yes
   [ ! -e "$data" ] || fail "remove-data left $data"
   "$command" list
+else
+  # The app's own copy of the command, for agents that outlive it.
+  "$data/bin/multidock" --version
 fi
 touch "$data/accounts/kept"
 

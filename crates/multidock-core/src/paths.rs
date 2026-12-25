@@ -68,33 +68,42 @@ impl Paths {
         Ok(data)
     }
 
-    /// Deletes everything Multidock wrote, and the folder itself unless the user
-    /// keeps something else in it. The accounts must have been deleted first.
-    pub(crate) fn remove(self) -> Result<()> {
-        for entry in fs::read_dir(&self.root).map_err(Error::io(&self.root))? {
-            let path = entry.map_err(Error::io(&self.root))?.path();
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let ours = matches!(
-                name.as_str(),
+    /// Deletes everything Multidock saved, except its locks.
+    pub(crate) fn clear(&self) -> Result<()> {
+        self.remove(|name| {
+            matches!(
+                name,
                 "accounts" | "sessions" | "agents" | "bin" | "accounts.json" | "settings.json"
-            ) || name.ends_with(".lock")
-                || name.ends_with(".command");
-            if !ours {
-                continue;
-            }
-            // A link is removed itself, never what it points to.
-            let removed = match fs::symlink_metadata(&path) {
-                Ok(found) if found.is_dir() => fs::remove_dir_all(&path),
-                _ => fs::remove_file(&path),
-            };
-            removed.map_err(Error::io(&path))?;
-        }
+            ) || name.ends_with(".command")
+        })
+    }
+
+    /// Deletes the locks, and the folder itself unless something is still in it.
+    pub(crate) fn remove_empty(self) -> Result<()> {
+        self.remove(|name| name.ends_with(".lock"))?;
         match fs::remove_dir(&self.root) {
             Err(error) if error.kind() != std::io::ErrorKind::DirectoryNotEmpty => {
                 Err(Error::io(&self.root)(error))
             }
             _ => Ok(()),
         }
+    }
+
+    fn remove(&self, chosen: impl Fn(&str) -> bool) -> Result<()> {
+        for entry in fs::read_dir(&self.root).map_err(Error::io(&self.root))? {
+            let entry = entry.map_err(Error::io(&self.root))?;
+            if !entry.file_name().to_str().is_some_and(&chosen) {
+                continue;
+            }
+            // A link is removed itself, never what it points to.
+            let path = entry.path();
+            let removed = match fs::symlink_metadata(&path) {
+                Ok(found) if found.is_dir() => fs::remove_dir_all(&path),
+                _ => fs::remove_file(&path),
+            };
+            removed.map_err(Error::io(&path))?;
+        }
+        Ok(())
     }
 
     /// Holds a lock that other Multidock processes respect until it is dropped.
@@ -202,8 +211,29 @@ pub(crate) fn write_private(path: &Path, contents: &[u8]) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(folder).map_err(Error::io(path))?;
     file.write_all(contents).map_err(Error::io(path))?;
     file.as_file().sync_all().map_err(Error::io(path))?;
-    file.persist(path).map_err(|error| Error::io(path)(error.error))?;
-    Ok(())
+    let (_, written) = file.keep().map_err(|error| Error::io(path)(error.error))?;
+    replace(&written, path).map_err(|error| {
+        let _ = fs::remove_file(&written);
+        Error::io(path)(error)
+    })
+}
+
+/// Windows can refuse to replace a file for the moment that another process,
+/// such as a second Multidock or a virus scanner, has it open.
+fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == std::io::ErrorKind::PermissionDenied
+                    && start.elapsed().as_secs() < 2 =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +268,28 @@ mod tests {
         assert!(!guard.path().join("escape").exists());
         fs::remove_dir(paths.accounts().join("work")).unwrap();
         assert_eq!(fs::read_dir(paths.accounts()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn replaces_a_file_that_others_are_reading() {
+        let (_guard, paths) = open();
+        let file = paths.root().join("accounts.json");
+        write_private(&file, b"old").unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        let content = fs::read(&file).unwrap();
+                        assert!(content == b"old" || content == b"new");
+                    }
+                });
+            }
+            let written: Result<()> = (0..100).try_for_each(|_| write_private(&file, b"new"));
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            written.unwrap();
+        });
+        assert_eq!(fs::read_dir(paths.root()).unwrap().count(), 4, "a temporary file is left");
     }
 
     #[test]

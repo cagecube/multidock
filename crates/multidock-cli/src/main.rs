@@ -264,7 +264,10 @@ fn remove_data(confirmed: bool) -> Result<ExitCode> {
         println!("  Account {}{keys}", account.name);
     }
     println!("  Multidock's data in {root}");
-    println!("Agents, projects and shortcuts stay.");
+    if std::fs::read_dir(paths.custom_agents()).is_ok_and(|mut files| files.next().is_some()) {
+        println!("  The agent files you added there");
+    }
+    println!("Installed agents, projects and shortcuts stay.");
     if !confirmed {
         if !std::io::stdin().is_terminal() {
             eprintln!("multidock: Nothing was deleted. Add --yes to delete without a question.");
@@ -279,8 +282,8 @@ fn remove_data(confirmed: bool) -> Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
     }
-    Accounts::delete_everything(&SystemKeychain, paths)?;
-    println!("Deleted.");
+    Accounts::delete_everything(&SystemKeychain, paths, &accounts)?;
+    println!("Deleted. If the Multidock app is open, close it and open it again.");
     Ok(ExitCode::SUCCESS)
 }
 

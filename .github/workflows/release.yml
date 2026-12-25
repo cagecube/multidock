@@ -1,16 +1,17 @@
 name: Installers
 
 # A version tag builds, tests and publishes a release. A pull request that
-# changes packaging does the same without publishing.
+# changes the program does the same without publishing.
 on:
   push:
     tags: ["v*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - app/package.json
-      - app/scripts/**
-      - app/src-tauri/**
+      - agents/**
+      - app/**
+      - Cargo.*
+      - crates/**
       - packaging/**
 
 permissions:
