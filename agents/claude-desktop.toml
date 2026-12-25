@@ -1,0 +1,17 @@
+id = "claude-desktop"
+name = "Claude desktop"
+kind = "desktop"
+command = ["claude-desktop"]
+args = ["--user-data-dir={data}/app"]
+folders = ["app", "claude"]
+supported_on = ["linux"]
+tested_on = ["linux"]
+# Chromium names the running process here, which proves the chosen folder is in use.
+running_link = "app/SingletonLock"
+# Two first starts at the same moment create two encryption keys in the keyring.
+start_gap_seconds = 10
+remove_env = ["ANTHROPIC_*", "CLAUDE_*", "CLAUDECODE"]
+note = "Sign in to one account at a time, with the other accounts closed. The browser can return to the wrong window."
+
+[env]
+CLAUDE_CONFIG_DIR = "{data}/claude"

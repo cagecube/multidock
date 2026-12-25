@@ -98,13 +98,23 @@ Podman, Docker Desktop, the CPU limit and agents running inside a container are 
 
 ## Variables to remove from every session
 
-Unless the account sets them itself:
+Unless the account sets them itself. The files in `agents/` hold the working list, which uses wider patterns such as `ANTHROPIC_*`:
 
 - Anthropic: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_PROFILE`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_SECURESTORAGE_CONFIG_DIR`
 - OpenAI: `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `CODEX_SQLITE_HOME`, `OPENAI_IDENTITY_TOKEN_FILE`, `OPENAI_FEDERATION_RULE_ID`
 - xAI: `XAI_API_KEY`, `GROK_AUTH_PATH`, `GROK_AUTH_PROVIDER_COMMAND`, `GROK_OIDC_ISSUER`, `GROK_OIDC_CLIENT_ID`
 - Google: `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GENAI_USE_GCA`, `GOOGLE_GEMINI_BASE_URL`, `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE`
 - The folder variables of every agent, so that a session started inside another session cannot inherit its account.
+
+## Stage 2 check on Linux
+
+Run on the same Ubuntu computer, through the `multidock` command, as an ordinary user:
+
+- All five agents started under two accounts, each in its own folder.
+- Codex kept a different made-up API key for each account, and separate later runs found them.
+- Two Codex sessions ran at once in two terminals. `list` showed both and `stop` ended each one.
+- Two Claude desktop accounts, launched at the same moment, opened 10 seconds apart and shared one encryption key. Chromium's sandbox stayed on.
+- A made-up API key was saved, read and deleted in a real GNOME Keyring.
 
 ## Still needs a person or another computer
 

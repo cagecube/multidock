@@ -1,0 +1,18 @@
+id = "codex"
+name = "Codex CLI"
+kind = "terminal"
+command = ["codex"]
+extra_paths = ["~/.local/bin"]
+# Keep every login in the account's own folder instead of the system keyring.
+args = [
+    "-c", 'cli_auth_credentials_store="file"',
+    "-c", 'mcp_oauth_credentials_store="file"',
+]
+tested_on = ["linux"]
+status_args = ["login", "status"]
+api_key_env = ["OPENAI_API_KEY", "CODEX_API_KEY"]
+remove_env = ["OPENAI_*", "CODEX_*"]
+keep_env = ["CODEX_CA_CERTIFICATE"]
+
+[env]
+CODEX_HOME = "{data}"

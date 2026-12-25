@@ -1,0 +1,281 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::agent::Agent;
+use crate::keys::KeyStore;
+use crate::paths::{Paths, write_private};
+use crate::session::Sessions;
+use crate::{Error, Result, name};
+
+const COLORS: [&str; 6] = ["#2563eb", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#0d9488"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Isolation {
+    /// Separate login, settings and sessions. Not a sandbox.
+    #[default]
+    Profile,
+    /// One container per session.
+    Container,
+}
+
+/// Names an API key in the system keychain. The key itself is never stored here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyRef {
+    pub agent: String,
+    pub variable: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub name: String,
+    pub color: String,
+    #[serde(default)]
+    pub isolation: Isolation,
+    #[serde(default)]
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub keys: Vec<KeyRef>,
+}
+
+/// What deleting an account would remove.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub folder: PathBuf,
+    pub agents: Vec<String>,
+    pub keys: Vec<KeyRef>,
+}
+
+pub struct Accounts<'a> {
+    paths: &'a Paths,
+}
+
+impl<'a> Accounts<'a> {
+    pub fn new(paths: &'a Paths) -> Self {
+        Self { paths }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.paths.root().join("accounts.json")
+    }
+
+    pub fn list(&self) -> Result<Vec<Account>> {
+        let path = self.file();
+        match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| Error::Corrupt { path, reason: error.to_string() }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(Error::io(path)(error)),
+        }
+    }
+
+    pub fn get(&self, account_name: &str) -> Result<Account> {
+        let folder = name::folder_for(account_name)?;
+        self.list()?
+            .into_iter()
+            .find(|account| name::folder_for(&account.name).is_ok_and(|known| known == folder))
+            .ok_or_else(|| Error::UnknownAccount(account_name.to_string()))
+    }
+
+    pub fn create(&self, account_name: &str, isolation: Isolation) -> Result<Account> {
+        name::folder_for(account_name)?;
+        self.change(|accounts| {
+            if find(accounts, account_name).is_some() {
+                return Err(Error::AccountExists(account_name.to_string()));
+            }
+            let account = Account {
+                name: account_name.to_string(),
+                color: COLORS[accounts.len() % COLORS.len()].to_string(),
+                isolation,
+                agents: Vec::new(),
+                keys: Vec::new(),
+            };
+            accounts.push(account.clone());
+            Ok(account)
+        })
+    }
+
+    pub fn add_agent(&self, account_name: &str, agent: &Agent) -> Result<()> {
+        self.update(account_name, |account| {
+            if !account.agents.contains(&agent.id) {
+                account.agents.push(agent.id.clone());
+            }
+        })
+    }
+
+    /// Saves an API key in the keychain and remembers which one it is.
+    pub fn set_key(
+        &self,
+        store: &dyn KeyStore,
+        account_name: &str,
+        agent: &Agent,
+        variable: &str,
+        value: &str,
+    ) -> Result<()> {
+        if !agent.api_key_env.iter().any(|known| known == variable) {
+            return Err(Error::UnknownKeyVariable {
+                agent: agent.name.clone(),
+                variable: variable.to_string(),
+            });
+        }
+        let account = self.get(account_name)?;
+        store.set(&account.name, &agent.id, variable, value)?;
+        let key = KeyRef { agent: agent.id.clone(), variable: variable.to_string() };
+        self.update(account_name, |account| {
+            if !account.keys.contains(&key) {
+                account.keys.push(key);
+            }
+        })
+    }
+
+    /// Lists what [`Accounts::delete`] would remove, so the user can confirm it.
+    pub fn removal(&self, account_name: &str) -> Result<Removal> {
+        let account = self.get(account_name)?;
+        Ok(Removal {
+            folder: self.paths.account(&account.name)?,
+            agents: account.agents,
+            keys: account.keys,
+        })
+    }
+
+    /// Deletes an account and its data. Call only after the user has confirmed
+    /// the result of [`Accounts::removal`], which must still be accurate.
+    pub fn delete(&self, store: &dyn KeyStore, account_name: &str, confirmed: &Removal) -> Result<()> {
+        let _starting = self.paths.lock("sessions")?;
+        let account = self.get(account_name)?;
+        if Sessions::new(self.paths).list()?.iter().any(|session| session.account == account.name) {
+            return Err(Error::AccountBusy(account.name));
+        }
+        if self.removal(account_name)? != *confirmed {
+            return Err(Error::AccountChanged(account.name));
+        }
+        for key in &account.keys {
+            store.delete(&account.name, &key.agent, &key.variable)?;
+        }
+        match fs::symlink_metadata(&confirmed.folder) {
+            Ok(found) if found.file_type().is_symlink() => {
+                return Err(Error::LinkedFolder(confirmed.folder.clone()));
+            }
+            Ok(_) => fs::remove_dir_all(&confirmed.folder).map_err(Error::io(&confirmed.folder))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::io(&confirmed.folder)(error)),
+        }
+        self.change(|accounts| {
+            accounts.retain(|known| known.name != account.name);
+            Ok(())
+        })
+    }
+
+    fn update(&self, account_name: &str, edit: impl FnOnce(&mut Account)) -> Result<()> {
+        name::folder_for(account_name)?;
+        self.change(|accounts| {
+            let index = find(accounts, account_name)
+                .ok_or_else(|| Error::UnknownAccount(account_name.to_string()))?;
+            edit(&mut accounts[index]);
+            Ok(())
+        })
+    }
+
+    fn change<T>(&self, edit: impl FnOnce(&mut Vec<Account>) -> Result<T>) -> Result<T> {
+        let _lock = self.paths.lock("accounts")?;
+        let mut accounts = self.list()?;
+        let before = accounts.clone();
+        let result = edit(&mut accounts)?;
+        if accounts != before {
+            let bytes = serde_json::to_vec_pretty(&accounts).expect("accounts always serialize");
+            write_private(&self.file(), &bytes)?;
+        }
+        Ok(result)
+    }
+}
+
+fn find(accounts: &[Account], account_name: &str) -> Option<usize> {
+    let folder = name::folder_for(account_name).ok()?;
+    accounts.iter().position(|known| name::folder_for(&known.name).is_ok_and(|other| other == folder))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::Catalog;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct FakeKeychain(RefCell<HashMap<String, String>>);
+
+    impl KeyStore for FakeKeychain {
+        fn get(&self, account: &str, agent: &str, variable: &str) -> Result<String> {
+            Ok(self.0.borrow()[&format!("{account}/{agent}/{variable}")].clone())
+        }
+        fn set(&self, account: &str, agent: &str, variable: &str, value: &str) -> Result<()> {
+            self.0.borrow_mut().insert(format!("{account}/{agent}/{variable}"), value.into());
+            Ok(())
+        }
+        fn delete(&self, account: &str, agent: &str, variable: &str) -> Result<()> {
+            self.0.borrow_mut().remove(&format!("{account}/{agent}/{variable}"));
+            Ok(())
+        }
+    }
+
+    fn open() -> (tempfile::TempDir, Paths) {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths::open(folder.path().join("home")).unwrap();
+        (folder, paths)
+    }
+
+    #[test]
+    fn similar_names_are_one_account() {
+        let (_guard, paths) = open();
+        let accounts = Accounts::new(&paths);
+        accounts.create("Client A", Isolation::Profile).unwrap();
+        assert!(matches!(accounts.create("client-a", Isolation::Profile), Err(Error::AccountExists(_))));
+        assert_eq!(accounts.get("CLIENT_A").unwrap().name, "Client A");
+        assert!(matches!(accounts.get("Other"), Err(Error::UnknownAccount(_))));
+    }
+
+    #[test]
+    fn keys_never_reach_the_accounts_file() {
+        let (_guard, paths) = open();
+        let accounts = Accounts::new(&paths);
+        let catalog = Catalog::built_in().unwrap();
+        let store = FakeKeychain::default();
+        accounts.create("Work", Isolation::Profile).unwrap();
+        let codex = catalog.get("codex").unwrap();
+        accounts.set_key(&store, "Work", codex, "OPENAI_API_KEY", "very-secret").unwrap();
+        assert!(accounts.set_key(&store, "Work", codex, "PATH", "x").is_err());
+        let saved = fs::read_to_string(accounts.file()).unwrap();
+        assert!(saved.contains("OPENAI_API_KEY") && !saved.contains("very-secret"));
+    }
+
+    #[test]
+    fn deleting_removes_only_that_account() {
+        let (_guard, paths) = open();
+        let accounts = Accounts::new(&paths);
+        let store = FakeKeychain::default();
+        for account in ["Work", "Personal"] {
+            accounts.create(account, Isolation::Profile).unwrap();
+            paths.prepare_agent_data(account, "claude").unwrap();
+        }
+        let removal = accounts.removal("Work").unwrap();
+        assert!(removal.folder.ends_with("work"));
+        accounts.delete(&store, "Work", &removal).unwrap();
+        assert!(!removal.folder.exists());
+        assert!(paths.account("Personal").unwrap().join("claude").exists());
+        assert_eq!(accounts.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_needs_an_accurate_confirmation() {
+        let (_guard, paths) = open();
+        let accounts = Accounts::new(&paths);
+        let catalog = Catalog::built_in().unwrap();
+        accounts.create("Work", Isolation::Profile).unwrap();
+        let old = accounts.removal("Work").unwrap();
+        accounts.add_agent("Work", catalog.get("codex").unwrap()).unwrap();
+        assert!(accounts.delete(&FakeKeychain::default(), "Work", &old).is_err());
+        assert_eq!(accounts.list().unwrap().len(), 1);
+    }
+}

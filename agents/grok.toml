@@ -1,0 +1,12 @@
+id = "grok"
+name = "Grok CLI"
+kind = "terminal"
+command = ["grok"]
+extra_paths = ["~/.grok/bin", "~/.local/bin"]
+tested_on = ["linux"]
+api_key_env = ["XAI_API_KEY"]
+remove_env = ["XAI_*", "GROK_*"]
+note = "Can also read skills, rules and connectors from ~/.claude and ~/.cursor, which all accounts share."
+
+[env]
+GROK_HOME = "{data}"

@@ -1,0 +1,243 @@
+use std::ffi::OsString;
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand};
+use multidock_core::account::{Account, Accounts, Isolation};
+use multidock_core::agent::{Catalog, SYSTEM};
+use multidock_core::keys::SystemKeychain;
+use multidock_core::launch::{Launcher, Outcome};
+use multidock_core::paths::Paths;
+use multidock_core::session::Sessions;
+use multidock_core::{Error, Result, environment};
+
+const PROFILE_NOTICE: &str = "Profile mode keeps each account's login, settings and sessions separate. \
+It isn't a sandbox: agents run as you and can read the same files.";
+
+/// Run several AI agent accounts at the same time.
+#[derive(Parser)]
+#[command(name = "multidock", version, about, after_help = PROFILE_NOTICE)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Start an agent under an account, in this terminal
+    Run {
+        /// Agent to start, such as claude, codex, grok, gemini or claude-desktop
+        agent: String,
+        /// Account name, such as Work
+        account: String,
+        /// Project folder [default: the current folder]
+        #[arg(long, value_name = "PATH")]
+        project: Option<PathBuf>,
+        /// Arguments for the agent
+        #[arg(last = true)]
+        args: Vec<OsString>,
+    },
+    /// List running sessions
+    List,
+    /// Stop a session
+    Stop {
+        /// Session name from "multidock list"
+        session: String,
+    },
+    /// Check agents, accounts and this computer
+    Doctor,
+}
+
+fn main() -> ExitCode {
+    let result = match Cli::parse().command {
+        Commands::Run { agent, account, project, args } => run(&agent, &account, project, &args),
+        Commands::List => list(),
+        Commands::Stop { session } => stop(&session),
+        Commands::Doctor => doctor(),
+    };
+    result.unwrap_or_else(|error| {
+        eprintln!("multidock: {error}");
+        ExitCode::FAILURE
+    })
+}
+
+fn run(agent: &str, account: &str, project: Option<PathBuf>, args: &[OsString]) -> Result<ExitCode> {
+    let paths = Paths::from_system()?;
+    let catalog = Catalog::load(&paths)?;
+    let agent = catalog.get(agent)?;
+    // Checked first, so a missing agent never leaves a new, empty account behind.
+    agent.locate()?;
+    let account = match Accounts::new(&paths).get(account) {
+        Err(Error::UnknownAccount(name)) => match offer_to_create(&paths, &name)? {
+            Some(account) => account,
+            None => return Ok(ExitCode::FAILURE),
+        },
+        result => result?,
+    };
+    if !agent.separates_accounts() {
+        eprintln!(
+            "multidock: {} has no {{data}} setting, so all accounts share its login and settings.",
+            agent.name
+        );
+    }
+    if !agent.is_tested_on(SYSTEM) {
+        eprintln!("multidock: {} hasn't been tested with Multidock on {SYSTEM}.", agent.name);
+    }
+    #[cfg(windows)]
+    let _ = ctrlc::set_handler(|| {}); // Ctrl+C is for the agent, not for Multidock.
+
+    let launcher = Launcher { paths: &paths, catalog: &catalog, keys: &SystemKeychain };
+    let project = project.unwrap_or_else(|| PathBuf::from("."));
+    let outcome = launcher.run(&account, agent, &project, args, |_| {
+        let mut output = std::io::stdout();
+        if output.is_terminal() {
+            let _ = write!(output, "\x1b]0;{} - {}\x07", account.name, agent.name);
+            let _ = output.flush();
+        }
+    })?;
+    Ok(match outcome {
+        Outcome::Finished(status) if status.success() => ExitCode::SUCCESS,
+        Outcome::Finished(status) => {
+            let code = status.code().and_then(|code| u8::try_from(code).ok()).filter(|code| *code != 0);
+            ExitCode::from(code.unwrap_or(1))
+        }
+        Outcome::Opened(session) => {
+            println!("Opened {} for {} (session {}).", agent.name, account.name, session.id);
+            ExitCode::SUCCESS
+        }
+    })
+}
+
+/// Asks before creating an account, so a typing mistake doesn't add one.
+fn offer_to_create(paths: &Paths, name: &str) -> Result<Option<Account>> {
+    let input = std::io::stdin();
+    if !input.is_terminal() {
+        return Err(Error::UnknownAccount(name.to_string()));
+    }
+    eprintln!("There is no account called \"{name}\" yet.");
+    eprintln!("{PROFILE_NOTICE}");
+    eprint!("Create \"{name}\" in Profile mode? [y/N] ");
+    let mut answer = String::new();
+    let answered = input.read_line(&mut answer).is_ok();
+    if !answered || !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        eprintln!("No account was created.");
+        return Ok(None);
+    }
+    Accounts::new(paths).create(name, Isolation::Profile).map(Some)
+}
+
+fn list() -> Result<ExitCode> {
+    let paths = Paths::from_system()?;
+    let sessions = Sessions::new(&paths).list()?;
+    if sessions.is_empty() {
+        println!("No sessions are running.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut rows = vec![["SESSION", "ACCOUNT", "AGENT", "TIME", "PROJECT"].map(String::from)];
+    rows.extend(sessions.iter().map(|session| {
+        [
+            session.id.clone(),
+            session.account.clone(),
+            session.agent.clone(),
+            duration(session.running_time()),
+            printable(&session.project.display().to_string()),
+        ]
+    }));
+    let widths: Vec<usize> =
+        (0..4).map(|column| rows.iter().map(|row| row[column].len()).max().unwrap_or(0)).collect();
+    for row in rows {
+        for (cell, width) in row.iter().zip(&widths) {
+            print!("{cell:width$}  ");
+        }
+        println!("{}", row[4]);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn stop(id: &str) -> Result<ExitCode> {
+    let paths = Paths::from_system()?;
+    let session = Sessions::new(&paths).stop(id)?;
+    println!("Stopped {}.", session.id);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn doctor() -> Result<ExitCode> {
+    let paths = Paths::from_system()?;
+    let catalog = Catalog::load(&paths)?;
+    println!("Multidock {} on {SYSTEM}", env!("CARGO_PKG_VERSION"));
+    println!("Account data: {} (only your user can open it)", paths.root().display());
+    println!("{PROFILE_NOTICE}");
+
+    println!("\nAgents");
+    for agent in catalog.agents() {
+        let state = if !agent.is_supported_on(SYSTEM) {
+            format!("not supported on {SYSTEM} yet")
+        } else {
+            match agent.locate() {
+                Ok(path) if agent.is_tested_on(SYSTEM) => path.display().to_string(),
+                Ok(path) => format!("{} (not tested on {SYSTEM})", path.display()),
+                Err(_) => "not installed".to_string(),
+            }
+        };
+        println!("  {:15} {state}", agent.id);
+        if !agent.separates_accounts() {
+            println!("  {:15} Warning: accounts share this agent's login and settings.", "");
+        }
+        if let Some(note) = &agent.note {
+            println!("  {:15} {note}", "");
+        }
+    }
+
+    println!("\nAccounts");
+    let accounts = Accounts::new(&paths).list()?;
+    if accounts.is_empty() {
+        println!("  None yet. \"multidock run <agent> <account>\" offers to create one.");
+    }
+    let launcher = Launcher { paths: &paths, catalog: &catalog, keys: &SystemKeychain };
+    for account in &accounts {
+        let mode = match account.isolation {
+            Isolation::Profile => "Profile mode",
+            Isolation::Container => "Container mode, not built yet",
+        };
+        println!("  {} ({mode})", account.name);
+        for id in &account.agents {
+            let state = match catalog.get(id).and_then(|agent| launcher.has_login(account, agent)) {
+                Ok(Some(true)) => "has a saved login".to_string(),
+                Ok(Some(false)) => "no saved login".to_string(),
+                Ok(None) => "login unknown, open the agent to check".to_string(),
+                Err(error) => error.to_string(),
+            };
+            println!("    {id:15} {state}");
+        }
+    }
+
+    let mut removed: Vec<String> = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| environment::is_removed(name, catalog.agents()))
+        .collect();
+    removed.sort();
+    println!("\nVariables in this terminal that sessions won't inherit");
+    if removed.is_empty() {
+        println!("  None");
+    }
+    for name in removed {
+        println!("  {}", printable(&name));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn duration(time: Duration) -> String {
+    let minutes = time.as_secs() / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => format!("{}s", time.as_secs()),
+        (0, minutes) => format!("{minutes}m"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
+/// Stops a folder or variable name from sending control codes to the terminal.
+fn printable(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}

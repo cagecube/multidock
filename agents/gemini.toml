@@ -1,0 +1,21 @@
+id = "gemini"
+name = "Gemini CLI"
+kind = "terminal"
+command = ["gemini"]
+extra_paths = ["~/.local/bin"]
+tested_on = ["linux"]
+api_key_env = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+remove_env = [
+    "GEMINI_*",
+    "GOOGLE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_*",
+    "GOOGLE_GEMINI_BASE_URL",
+    "GOOGLE_GENAI_*",
+]
+note = "Google ended sign-in for personal accounts in June 2026. Use an API key or a business licence."
+
+[env]
+GEMINI_CLI_HOME = "{data}"
+# Without this, two accounts overwrite each other's saved API key in the system keyring.
+GEMINI_FORCE_FILE_STORAGE = "true"

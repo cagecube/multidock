@@ -1,0 +1,12 @@
+id = "claude"
+name = "Claude Code"
+kind = "terminal"
+command = ["claude"]
+extra_paths = ["~/.local/bin"]
+tested_on = ["linux"]
+status_args = ["auth", "status"]
+api_key_env = ["ANTHROPIC_API_KEY"]
+remove_env = ["ANTHROPIC_*", "CLAUDE_*", "CLAUDECODE"]
+
+[env]
+CLAUDE_CONFIG_DIR = "{data}"
