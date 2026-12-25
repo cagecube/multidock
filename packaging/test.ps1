@@ -28,12 +28,27 @@ function Invoke-Uninstall([string[]]$Options) {
     }
 }
 
-function Save-Screenshot([string]$Path) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Saves a picture of the screen, and returns whether the window shows more than
+# an empty page. Its buttons are the only dark things in its upper part.
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Native -Name Window -MemberDefinition @"
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] edges);
+"@
+function Test-Content([IntPtr]$Window, [string]$Path) {
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
     [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
     $image.Save($Path)
+    $edges = New-Object int[] 4
+    if (-not [Native.Window]::GetWindowRect($Window, $edges)) { throw "The window has no position" }
+    $dark = 0
+    for ($y = $edges[1] + 50; $y -lt [Math]::Min($edges[1] + 350, $area.Height); $y += 5) {
+        for ($x = $edges[0] + 20; $x -lt [Math]::Min($edges[2] - 20, $area.Width); $x += 5) {
+            if ($image.GetPixel($x, $y).GetBrightness() -lt 0.3) { $dark++ }
+        }
+    }
+    $image.Dispose()
+    $dark -gt 50
 }
 
 Invoke-Setup $Setup "/S"
@@ -48,8 +63,15 @@ foreach ($second in 1..60) {
     if ($app.MainWindowTitle -eq "Multidock") { break }
 }
 if ($app.MainWindowTitle -ne "Multidock") { throw "No window opened" }
+$shown = $false
+foreach ($second in 1..60) {
+    $shown = Test-Content $app.MainWindowHandle "$shots\windows.png"
+    if ($shown) { break }
+    Start-Sleep 1
+}
+if (-not $shown) { throw "The window stayed empty" }
+Write-Output "The page appeared after $second seconds"
 Start-Sleep 5
-Save-Screenshot "$shots\windows.png"
 $app.Refresh()
 if ($app.HasExited) { throw "The app closed by itself" }
 Stop-Process $app

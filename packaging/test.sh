@@ -73,6 +73,8 @@ launch() {
     screencapture -x "$shots/$kind.png" || true
   else
     import -window root "$shots/$kind.png"
+    # An empty page has one color. Text has many.
+    [ "$(identify -format %k "$shots/$kind.png")" -gt 20 ] || fail "the window is empty"
   fi
   kill "$id"
   wait "$id" || true
