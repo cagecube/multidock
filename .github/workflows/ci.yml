@@ -15,11 +15,22 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      # The Rust side of the app includes the built interface.
+      - run: npm ci
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+      - run: npm test
+        working-directory: app
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
@@ -32,6 +43,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # Matches rust-version in Cargo.toml.
+      # Matches rust-version in Cargo.toml. The app needs a newer Rust.
       - run: rustup toolchain install 1.89 --profile minimal
-      - run: cargo +1.89 check --workspace --all-targets --locked
+      - run: cargo +1.89 check -p multidock-core -p multidock-cli --all-targets --locked

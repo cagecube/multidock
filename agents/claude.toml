@@ -4,6 +4,7 @@ kind = "terminal"
 command = ["claude"]
 extra_paths = ["~/.local/bin"]
 tested_on = ["linux"]
+sign_in_args = ["auth", "login"]
 status_args = ["auth", "status"]
 sign_in_hosts = ["claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com"]
 api_key_env = ["ANTHROPIC_API_KEY"]
@@ -11,3 +12,8 @@ remove_env = ["ANTHROPIC_*", "CLAUDE_*", "CLAUDECODE"]
 
 [env]
 CLAUDE_CONFIG_DIR = "{data}"
+# Keeps the account name in the window title.
+CLAUDE_CODE_DISABLE_TERMINAL_TITLE = "1"
+
+[full_screen_env]
+CLAUDE_CODE_NO_FLICKER = "1"

@@ -1,8 +1,8 @@
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use multidock_core::account::{Account, Accounts, Isolation};
@@ -12,10 +12,14 @@ use multidock_core::keys::SystemKeychain;
 use multidock_core::launch::{Launcher, Outcome};
 use multidock_core::paths::Paths;
 use multidock_core::session::Sessions;
+use multidock_core::terminal::Request;
 use multidock_core::{Error, Result, environment};
 
 const PROFILE_NOTICE: &str = "Profile mode keeps each account's login, settings and sessions separate. \
 It isn't a sandbox: agents run as you and can read the same files.";
+
+/// An agent that fails within this time didn't really start.
+const FAILED_START: Duration = Duration::from_secs(5);
 
 /// Run several AI agent accounts at the same time.
 #[derive(Parser)]
@@ -36,10 +40,19 @@ enum Commands {
         /// Project folder [default: the current folder]
         #[arg(long, value_name = "PATH")]
         project: Option<PathBuf>,
+        /// Leave out the row that names the account
+        #[arg(long)]
+        no_account_row: bool,
+        /// Keep the window open to show an error
+        #[arg(long, hide = true)]
+        pause_on_error: bool,
         /// Arguments for the agent
         #[arg(last = true)]
         args: Vec<OsString>,
     },
+    /// Start what a Multidock shortcut file describes
+    #[command(hide = true)]
+    OpenFile { file: PathBuf },
     /// List running sessions
     List,
     /// Stop a session
@@ -58,7 +71,11 @@ fn main() -> ExitCode {
         return open_link(&link);
     }
     let result = match Cli::parse().command {
-        Commands::Run { agent, account, project, args } => run(&agent, &account, project, &args),
+        Commands::Run { agent, account, project, no_account_row, pause_on_error, args } => {
+            let start = || run(&agent, &account, project, !no_account_row, &args);
+            if pause_on_error { pause(start) } else { start() }
+        }
+        Commands::OpenFile { file } => pause(|| open_file(&file)),
         Commands::List => list(),
         Commands::Stop { session } => stop(&session),
         Commands::Doctor => doctor(),
@@ -67,6 +84,35 @@ fn main() -> ExitCode {
         eprintln!("multidock: {}", printable(&error.to_string()));
         ExitCode::FAILURE
     })
+}
+
+/// Shows an error until the user has read it, because the window closes with us.
+fn pause(start: impl FnOnce() -> Result<ExitCode>) -> Result<ExitCode> {
+    let started = Instant::now();
+    let result = start();
+    let message = match &result {
+        Err(error) => Some(error.to_string()),
+        // Later on, the user has most likely closed the agent.
+        Ok(code) if *code != ExitCode::SUCCESS && started.elapsed() < FAILED_START => {
+            Some("The agent closed with an error.".to_string())
+        }
+        Ok(_) => None,
+    };
+    if let Some(message) = message
+        && std::io::stdin().is_terminal()
+    {
+        eprintln!("multidock: {}", printable(&message));
+        eprintln!("Press Enter to close.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+        return Ok(ExitCode::FAILURE);
+    }
+    result
+}
+
+fn open_file(file: &Path) -> Result<ExitCode> {
+    let request = Request::from_file(file)?;
+    let args: Vec<OsString> = request.args.into_iter().map(OsString::from).collect();
+    run(&request.agent, &request.account, Some(request.project), true, &args)
 }
 
 fn open_link(link: &str) -> ExitCode {
@@ -85,7 +131,13 @@ fn open_link(link: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run(agent: &str, account: &str, project: Option<PathBuf>, args: &[OsString]) -> Result<ExitCode> {
+fn run(
+    agent: &str,
+    account: &str,
+    project: Option<PathBuf>,
+    account_row: bool,
+    args: &[OsString],
+) -> Result<ExitCode> {
     let paths = Paths::from_system()?;
     let catalog = Catalog::load(&paths)?;
     let agent = catalog.get(agent)?;
@@ -115,6 +167,7 @@ fn run(agent: &str, account: &str, project: Option<PathBuf>, args: &[OsString]) 
         catalog: &catalog,
         keys: &SystemKeychain,
         link_opener: std::env::current_exe().ok(),
+        account_row,
     };
     let project = project.unwrap_or_else(|| PathBuf::from("."));
     let outcome = launcher.run(&account, agent, &project, args, |_| {
@@ -235,6 +288,7 @@ fn doctor() -> Result<ExitCode> {
         catalog: &catalog,
         keys: &SystemKeychain,
         link_opener: std::env::current_exe().ok(),
+        account_row: false,
     };
     for account in &accounts {
         let mode = match account.isolation {

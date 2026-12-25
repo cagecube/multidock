@@ -46,6 +46,8 @@ pub struct Launcher<'a> {
     pub keys: &'a dyn KeyStore,
     /// The `multidock` command, which opens sign-in pages for agents.
     pub link_opener: Option<PathBuf>,
+    /// Whether a terminal agent gets a row above it that names the account.
+    pub account_row: bool,
 }
 
 impl Launcher<'_> {
@@ -118,8 +120,8 @@ impl Launcher<'_> {
         }
     }
 
-    /// Replaces this process with the agent, so the terminal, signals and exit
-    /// code all belong to it. Returns only if that fails.
+    /// Runs the agent below the account row. Otherwise replaces this process with
+    /// the agent, so the terminal, signals and exit code all belong to it.
     #[cfg(unix)]
     fn run_terminal(
         &self,
@@ -128,7 +130,33 @@ impl Launcher<'_> {
         launch: &Launch,
         starting: impl FnOnce(&Session),
     ) -> Result<Outcome> {
-        use std::os::unix::process::CommandExt;
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let failed = |source| Error::LaunchFailed { agent: agent.name.clone(), source };
+        if self.account_row && crate::pty::available() {
+            let mut env = launch.env.clone();
+            for (name, value) in &agent.full_screen_env {
+                environment::set(&mut env, name, value);
+            }
+            let child = crate::pty::Agent::start(launch, &env).map_err(failed)?;
+            let session = match self.record(account, agent, launch, child.pid) {
+                Ok(session) => Some(session),
+                // It has already ended. What it wrote is still waiting to be shown.
+                Err(Error::LaunchFailed { .. }) => None,
+                Err(error) => {
+                    child.abandon();
+                    return Err(error);
+                }
+            };
+            if let Some(session) = &session {
+                starting(session);
+            }
+            let text = format!("{} - {}", account.name, agent.name);
+            let code = child.attach(text, account.color.clone());
+            if let Some(session) = &session {
+                Sessions::new(self.paths).forget(session)?;
+            }
+            return Ok(Outcome::Finished(ExitStatus::from_raw((code.map_err(failed)? & 0xff) << 8)));
+        }
         let session = self.record(account, agent, launch, std::process::id())?;
         starting(&session);
         let source = launch.command().exec();
@@ -335,6 +363,7 @@ mod tests {
                 catalog: &self.catalog,
                 keys: &NoKeys,
                 link_opener: None,
+                account_row: false,
             };
             let args: Vec<OsString> = args.iter().map(OsString::from).collect();
             let inherited = [
@@ -439,8 +468,13 @@ mod tests {
         let mut agent = setup.agent("claude");
         agent.command = vec!["multidock-no-such-program".into()];
         assert!(matches!(setup.prepare(&account, &agent, &[]), Err(Error::AgentNotFound { .. })));
-        let launcher =
-            Launcher { paths: &setup.paths, catalog: &setup.catalog, keys: &NoKeys, link_opener: None };
+        let launcher = Launcher {
+            paths: &setup.paths,
+            catalog: &setup.catalog,
+            keys: &NoKeys,
+            link_opener: None,
+            account_row: false,
+        };
         let missing = setup.folder.path().join("missing");
         let result = launcher.prepare(&account, &setup.agent("claude"), &missing, &[], []);
         assert!(matches!(result, Err(Error::InvalidProject(_))));

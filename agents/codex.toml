@@ -7,8 +7,11 @@ extra_paths = ["~/.local/bin"]
 args = [
     "-c", 'cli_auth_credentials_store="file"',
     "-c", 'mcp_oauth_credentials_store="file"',
+    # Keeps the account name in the window title.
+    "-c", 'tui.terminal_title=[]',
 ]
 tested_on = ["linux"]
+sign_in_args = ["login"]
 status_args = ["login", "status"]
 sign_in_hosts = ["auth.openai.com"]
 api_key_env = ["OPENAI_API_KEY", "CODEX_API_KEY"]

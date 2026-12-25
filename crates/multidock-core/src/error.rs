@@ -52,8 +52,24 @@ pub enum Error {
     Corrupt { path: PathBuf, reason: String },
     #[error("{agent} doesn't use an API key variable called {variable}")]
     UnknownKeyVariable { agent: String, variable: String },
-    #[error("The API key {variable} for \"{account}\" can't be read from the system keychain: {reason}")]
+    #[error("The system keychain didn't give access to {variable} for \"{account}\": {reason}")]
     KeyUnavailable { account: String, variable: String, reason: String },
+    #[error("\"{0}\" is used by an account. Remove it from every account first")]
+    AgentInUse(String),
+    #[error("{0} is part of Multidock and can't be removed")]
+    BuiltInAgent(String),
+    #[error("{0} can't be added: {1}")]
+    AgentRefused(String, String),
+    #[error("\"{0}\" isn't a color such as #2563eb")]
+    InvalidColor(String),
+    #[error("No supported terminal was found. Install one, such as Alacritty, kitty or GNOME Terminal")]
+    NoTerminal,
+    #[error("Couldn't open {terminal}: {source}")]
+    TerminalFailed { terminal: &'static str, source: std::io::Error },
+    #[error("Multidock can't create a shortcut with this folder or name")]
+    NoShortcutFolder,
+    #[error("Couldn't create the shortcut: {0}")]
+    Shortcut(String),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: std::io::Error },
 }
