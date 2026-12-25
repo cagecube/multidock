@@ -133,6 +133,11 @@ The real app ran in a virtual display with XTerm, as an ordinary user:
 - Claude desktop started and stopped from its account card.
 - A second start of the app showed the window that was already open.
 
+- A row with the account's name and color stayed above Claude Code, Codex and Grok in XTerm, also after resizing the window. After Claude Code closed or was stopped, the terminal worked as before.
+- The row needs an agent that uses the full screen. Codex and Grok did so by themselves. Claude Code did so only with `CLAUDE_CODE_NO_FLICKER=1`, which Multidock sets while the row is shown. Its messages then scroll inside Claude Code and not in the terminal's own history. `multidock run --no-account-row` leaves out both.
+- Claude Code's first setup, before the first sign-in, doesn't use the full screen. There the row is only the first line and can scroll away. The window title still names the account.
+- An agent in full-screen mode below the row can't be suspended with Ctrl+Z, so Multidock ignores that key there. On Windows there is no row yet, only the window title.
+
 Not tested: other terminals, the tray icon on a real desktop, and anything on macOS or Windows beyond building and the automated tests.
 
 ## Still needs a person or another computer

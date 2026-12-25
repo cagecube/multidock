@@ -39,7 +39,7 @@ const system: System = {
   colors: ["#2563eb", "#16a34a"],
   browser: "Chromium",
   terminals: [{ id: "kitty", name: "kitty" }],
-  settings: { theme: "system", terminal: null },
+  settings: { theme: "system", terminal: null, check_updates: true },
 };
 
 beforeEach(() => {
@@ -57,11 +57,16 @@ beforeEach(() => {
     overview: () => structuredClone(overview),
     system: () => system,
     login_status: ({ account }) => account === "Work",
-    save_settings: (args) => args,
+    check_update: () => null,
+    save_settings: ({ theme, terminal, checkUpdates }) => ({
+      theme,
+      terminal,
+      check_updates: checkUpdates,
+    }),
   };
   mockIPC(
     (command, args) => {
-      if (!["overview", "system", "login_status"].includes(command)) {
+      if (!["overview", "system", "login_status", "check_update"].includes(command)) {
         calls.push([command, args as Args]);
       }
       return replies[command]?.(args as Args) ?? null;
@@ -114,7 +119,7 @@ test("adds an account with the keyboard, then offers sign-in", async () => {
     overview.accounts.push(account(name as string, agents as string[]));
   };
   render(<App />);
-  await screen.findByRole("table").catch(() => null);
+  await screen.findByRole("button", { name: "Edit Work" });
   await userEvent.keyboard("{Control>}n{/Control}");
   await userEvent.type(await screen.findByRole("textbox", { name: "Name" }), "Client A{Enter}");
   expect(calls[0]).toEqual([
@@ -169,4 +174,22 @@ test("applies the chosen theme", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
   await userEvent.selectOptions(screen.getByLabelText("Theme"), "dark");
   await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+});
+
+test("tells when a new version is out, and only opens its page when asked", async () => {
+  replies.check_update = () => ({ version: "0.2.0" });
+  render(<App />);
+  expect(await screen.findByText(/Multidock 0.2.0 is available. You have 0.1.0./)).toBeTruthy();
+  expect(calls).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Get the update" }));
+  expect(calls).toEqual([["open_update_page", {}]]);
+});
+
+test("never asks for updates when that is turned off", async () => {
+  let asked = 0;
+  replies.check_update = () => void asked++;
+  replies.system = () => ({ ...system, settings: { ...system.settings, check_updates: false } });
+  render(<App />);
+  await screen.findByRole("button", { name: "Start Claude Code for Work" });
+  expect(asked).toBe(0);
 });

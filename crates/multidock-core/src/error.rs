@@ -56,6 +56,8 @@ pub enum Error {
     KeyUnavailable { account: String, variable: String, reason: String },
     #[error("\"{0}\" is used by an account. Remove it from every account first")]
     AgentInUse(String),
+    #[error("{0} is part of Multidock and can't be removed")]
+    BuiltInAgent(String),
     #[error("{0} can't be added: {1}")]
     AgentRefused(String, String),
     #[error("\"{0}\" isn't a color such as #2563eb")]

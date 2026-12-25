@@ -48,6 +48,7 @@ export interface Overview {
 export interface Settings {
   theme: Theme;
   terminal: string | null;
+  check_updates: boolean;
 }
 
 export interface System {
@@ -79,7 +80,13 @@ export const api = {
   overview: () => invoke<Overview>("overview"),
   system: () => invoke<System>("system"),
   saveSettings: (settings: Settings) =>
-    invoke<Settings>("save_settings", { theme: settings.theme, terminal: settings.terminal }),
+    invoke<Settings>("save_settings", {
+      theme: settings.theme,
+      terminal: settings.terminal,
+      checkUpdates: settings.check_updates,
+    }),
+  checkUpdate: () => invoke<{ version: string } | null>("check_update"),
+  openUpdatePage: () => invoke<void>("open_update_page"),
   createAccount: (name: string, color: string, isolation: Isolation, agents: string[]) =>
     invoke<void>("create_account", { name, color, isolation, agents }),
   editAccount: (name: string, color: string, agents: string[]) =>

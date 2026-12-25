@@ -122,7 +122,10 @@ impl Terminal {
     pub fn open(&self, paths: &Paths, multidock: &Path, request: &Request) -> Result<()> {
         let failed = |source| Error::TerminalFailed { terminal: self.name, source };
         let mut command = self.command(paths, multidock, request)?;
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // The Windows console is a new window for the program itself, which uses it.
+        if self.id != "console" {
+            command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        }
         // Keeps the window open when Multidock closes.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -145,7 +148,9 @@ impl Terminal {
         let mut command = Command::new(program);
         if cfg!(target_os = "macos") && self.id == "open" {
             let name = crate::name::folder_for(&request.account)?;
-            let file = paths.root().join(format!("open-{name}-{}.command", request.agent));
+            // Two starts at once may share a file only if they do the same.
+            let action = if request.args.is_empty() { "start" } else { "sign-in" };
+            let file = paths.root().join(format!("{action}-{name}-{}.command", request.agent));
             write_runnable(&file, &request.to_file(multidock)?)?;
             command.arg(file);
         } else {

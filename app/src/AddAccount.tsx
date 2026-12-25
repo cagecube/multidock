@@ -26,6 +26,8 @@ export function AddAccount({ overview, system, onChange, onClose }: Props) {
   const { busy, problem, run } = useTask();
 
   const account = overview.accounts.find((known) => known.name === created);
+  const isRunning = (agent: string) =>
+    overview.sessions.some((one) => one.account === created && one.agent === agent);
   if (created !== null) {
     return (
       <Dialog key="sign-in" title={`Sign in to ${created}`} onClose={onClose}>
@@ -43,8 +45,13 @@ export function AddAccount({ overview, system, onChange, onClose }: Props) {
                   <div className="row">
                     <strong>{agent.name}</strong>
                     <button
-                      disabled={busy}
-                      onClick={() => run(() => api.start(agent.id, account.name, agent.canSignIn))}
+                      disabled={busy || isRunning(agent.id)}
+                      onClick={() =>
+                        run(async () => {
+                          await api.start(agent.id, account.name, agent.canSignIn);
+                          await onChange();
+                        })
+                      }
                     >
                       {agent.canSignIn ? "Sign in" : "Open"}
                     </button>

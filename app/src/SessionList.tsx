@@ -16,7 +16,7 @@ export function duration(seconds: number) {
 }
 
 export function SessionList({ sessions, agents, onChange }: Props) {
-  const { problem, run } = useTask();
+  const { busy, problem, run } = useTask();
   return (
     <section className="sessions" aria-labelledby="sessions-title">
       <h2 id="sessions-title">Sessions</h2>
@@ -46,6 +46,7 @@ export function SessionList({ sessions, agents, onChange }: Props) {
                   <td>{duration(session.seconds)}</td>
                   <td>
                     <button
+                      disabled={busy}
                       aria-label={`Stop session ${session.id}`}
                       onClick={() =>
                         run(async () => {

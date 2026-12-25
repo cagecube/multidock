@@ -283,3 +283,72 @@ fn sign_in_pages_open_only_in_a_private_window() {
     assert_eq!(normal[1], "https://example.com/docs");
     assert!(!setup.path("out").join("private").exists());
 }
+
+/// Runs `multidock` in a terminal of 24 rows and returns what it showed.
+#[cfg(unix)]
+fn in_terminal(setup: &Setup, agent: &str, args: &[&str]) -> (String, u32) {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let file = setup.path("bin").join("claude");
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, format!("#!/bin/sh\n{agent}\n")).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let size = PtySize { rows: 24, cols: 60, pixel_width: 0, pixel_height: 0 };
+    let pair = native_pty_system().openpty(size).unwrap();
+    let plain = setup.command(args);
+    let mut command = CommandBuilder::new(plain.get_program());
+    command.args(plain.get_args());
+    for (name, value) in plain.get_envs() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        }
+    }
+    let mut child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let shown = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        // Linux reports an error when the other side closes.
+        let _ = reader.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    let code = child.wait().unwrap().exit_code();
+    drop(pair.master);
+    (shown.join().unwrap(), code)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_row_names_the_account_above_a_full_screen_agent() {
+    let agent = r"printf '\033[?1049h\033[H'; stty size; echo $CLAUDE_CODE_NO_FLICKER; exit 7";
+    let (shown, code) = in_terminal(&Setup::new(), agent, &["run", "claude", "Client A"]);
+    assert_eq!(code, 7, "{shown:?}");
+    let start = shown.find("\x1b[?1049h\x1b[2;24r").unwrap_or_else(|| panic!("{shown:?}"));
+    assert!(shown[start..].contains(" Client A - Claude Code "), "{shown:?}");
+    assert!(shown[start..].contains("\x1b[2;1H23 60\r\n1\r\n"), "{shown:?}");
+    // The agent left the full screen on, so Multidock turned it off.
+    assert!(shown[start..].contains("\x1b[?1049l"), "{shown:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_account_row_can_be_left_out() {
+    let args = ["run", "--no-account-row", "claude", "Work"];
+    let (shown, code) = in_terminal(&Setup::new(), "stty size; exit 7", &args);
+    assert_eq!(code, 7, "{shown:?}");
+    assert!(shown.contains("24 60\r\n") && !shown.contains("Work - Claude Code "), "{shown:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn shows_what_an_agent_wrote_before_ending_at_once() {
+    for _ in 0..10 {
+        let (shown, code) =
+            in_terminal(&Setup::new(), "echo broken; exit 3", &["run", "claude", "Work"]);
+        assert_eq!(code, 3, "{shown:?}");
+        assert!(shown.contains("broken\r\n"), "{shown:?}");
+    }
+}

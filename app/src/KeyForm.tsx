@@ -22,7 +22,8 @@ export function KeyForm({ account, agent, onChange }: Props) {
         event.preventDefault();
         run(async () => {
           await api.setKey(account.name, agent.id, variable, value);
-          setValue("");
+          // Keeps what was typed since.
+          setValue((current) => (current === value ? "" : current));
           await onChange();
         });
       }}

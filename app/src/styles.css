@@ -331,6 +331,14 @@ td:last-child {
   overflow-wrap: anywhere;
 }
 
+.notice {
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
 .row {
   display: flex;
   align-items: center;

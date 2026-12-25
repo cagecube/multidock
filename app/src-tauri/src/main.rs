@@ -3,6 +3,7 @@
 
 mod commands;
 mod tray;
+mod update;
 
 use std::path::PathBuf;
 
@@ -50,6 +51,8 @@ fn main() {
             commands::add_agent,
             commands::remove_agent,
             commands::save_settings,
+            commands::check_update,
+            commands::open_update_page,
         ])
         .run(tauri::generate_context!())
         .expect("Multidock could not open its window");

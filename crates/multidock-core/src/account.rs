@@ -9,7 +9,8 @@ use crate::paths::{Paths, write_private};
 use crate::session::Sessions;
 use crate::{Error, Result, name};
 
-pub const COLORS: [&str; 6] = ["#2563eb", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#0d9488"];
+/// Dark enough for white text.
+pub const COLORS: [&str; 6] = ["#2563eb", "#15803d", "#b45309", "#be185d", "#7c3aed", "#0f766e"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,16 +81,28 @@ impl<'a> Accounts<'a> {
     }
 
     pub fn create(&self, account_name: &str, isolation: Isolation) -> Result<Account> {
+        self.create_with(account_name, isolation, None, &[])
+    }
+
+    /// Creates an account with a chosen color and agents, or changes nothing.
+    pub fn create_with(
+        &self,
+        account_name: &str,
+        isolation: Isolation,
+        color: Option<&str>,
+        agents: &[&Agent],
+    ) -> Result<Account> {
         name::folder_for(account_name)?;
+        color.map_or(Ok(()), check_color)?;
         self.change(|accounts| {
             if find(accounts, account_name).is_some() {
                 return Err(Error::AccountExists(account_name.to_string()));
             }
             let account = Account {
                 name: account_name.to_string(),
-                color: COLORS[accounts.len() % COLORS.len()].to_string(),
+                color: color.unwrap_or(COLORS[accounts.len() % COLORS.len()]).to_string(),
                 isolation,
-                agents: Vec::new(),
+                agents: agents.iter().map(|agent| agent.id.clone()).collect(),
                 keys: Vec::new(),
             };
             accounts.push(account.clone());
@@ -107,10 +120,7 @@ impl<'a> Accounts<'a> {
 
     /// Changes what the user can choose about an account.
     pub fn edit(&self, account_name: &str, color: &str, agents: &[&Agent]) -> Result<()> {
-        let digits = color.strip_prefix('#').unwrap_or_default();
-        if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(Error::InvalidColor(color.escape_default().to_string()));
-        }
+        check_color(color)?;
         self.update(account_name, |account| {
             account.color = color.to_string();
             account.agents = agents.iter().map(|agent| agent.id.clone()).collect();
@@ -226,6 +236,14 @@ impl<'a> Accounts<'a> {
         }
         Ok(result)
     }
+}
+
+fn check_color(color: &str) -> Result<()> {
+    let digits = color.strip_prefix('#').unwrap_or_default();
+    if digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    Err(Error::InvalidColor(color.escape_default().to_string()))
 }
 
 fn find(accounts: &[Account], account_name: &str) -> Option<usize> {

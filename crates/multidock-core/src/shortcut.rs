@@ -46,14 +46,14 @@ fn save(folder: &Path, multidock: &Path, request: &Request, agent: &Agent) -> Re
 
 #[cfg(target_os = "macos")]
 fn save(folder: &Path, multidock: &Path, request: &Request, agent: &Agent) -> Result<PathBuf> {
-    let file = folder.join(format!("{} - {}.command", request.account, file_name(&agent.name)));
+    let file = folder.join(format!("{} - {}.command", request.account, agent.id));
     crate::terminal::write_runnable(&file, &request.to_file(multidock)?)?;
     Ok(file)
 }
 
 #[cfg(windows)]
 fn save(folder: &Path, multidock: &Path, request: &Request, agent: &Agent) -> Result<PathBuf> {
-    let file = folder.join(format!("{} - {}.lnk", request.account, file_name(&agent.name)));
+    let file = folder.join(format!("{} - {}.lnk", request.account, agent.id));
     let failed = |reason: String| Error::Shortcut(reason);
     let mut link = mslnk::ShellLink::new(multidock).map_err(|error| failed(error.to_string()))?;
     // Account names and agent IDs can't contain quotes or backslashes. The project
@@ -62,12 +62,6 @@ fn save(folder: &Path, multidock: &Path, request: &Request, agent: &Agent) -> Re
     link.set_working_dir(Some(request.project.display().to_string()));
     link.create_lnk(&file).map_err(|error| failed(error.to_string()))?;
     Ok(file)
-}
-
-/// Agent names can hold characters that file names can't.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-fn file_name(text: &str) -> String {
-    text.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '-' }).collect()
 }
 
 #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]

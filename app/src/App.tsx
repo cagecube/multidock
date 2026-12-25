@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AccountCard } from "./AccountCard";
 import { AddAccount } from "./AddAccount";
 import { api, type Overview, type System, type Theme } from "./api";
+import { Problem } from "./Dialog";
 import { EditAccount } from "./EditAccount";
 import { SessionList } from "./SessionList";
 import { SettingsDialog } from "./SettingsDialog";
 
 const REFRESH_MS = 2000;
+const UPDATE_CHECK_MS = 24 * 60 * 60 * 1000;
 
 type Open = { dialog: "add" | "settings" } | { dialog: "edit"; account: string } | null;
 /** Signed in or not, by account and then agent. `null` when an agent can't say. */
@@ -17,8 +19,10 @@ export function App() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [system, setSystem] = useState<System | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [systemProblem, setSystemProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [open, setOpen] = useState<Open>(null);
+  const [update, setUpdate] = useState<string | null>(null);
   const logins = useLogins(overview);
   useTheme(system?.settings.theme ?? "system");
 
@@ -32,7 +36,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    api.system().then(setSystem, (error) => setProblem(String(error)));
+    api.system().then(setSystem, (error) => setSystemProblem(String(error)));
     refresh();
     const timer = setInterval(() => {
       if (!document.hidden) refresh();
@@ -43,6 +47,17 @@ export function App() {
       failed.then((stop) => stop());
     };
   }, [refresh]);
+
+  const checkUpdates = system?.settings.check_updates ?? false;
+  useEffect(() => {
+    if (!checkUpdates) return;
+    // Being offline is no reason for a message. Settings has a button that shows one.
+    const check = () =>
+      api.checkUpdate().then((found) => setUpdate(found?.version ?? null), () => {});
+    check();
+    const timer = setInterval(check, UPDATE_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [checkUpdates]);
 
   const ready = overview !== null && system !== null;
   useEffect(() => {
@@ -86,15 +101,27 @@ export function App() {
         </button>
       </header>
       <main>
-        {problem && (
-          <p className="problem" role="alert">
-            {problem}
-          </p>
-        )}
+        <Problem message={systemProblem ?? problem} />
         {failure && (
           <div className="problem row" role="alert">
             <span>{failure}</span>
             <button onClick={() => setFailure(null)}>Dismiss</button>
+          </div>
+        )}
+        {update && system && (
+          <div className="notice row" role="status">
+            <span>
+              Multidock {update} is available. You have {system.version}.
+            </span>
+            <span className="actions">
+              <button onClick={() => setUpdate(null)}>Not now</button>
+              <button
+                className="primary"
+                onClick={() => api.openUpdatePage().catch((error) => setFailure(String(error)))}
+              >
+                Get the update
+              </button>
+            </span>
           </div>
         )}
         {ready && overview.accounts.length === 0 && (
@@ -165,6 +192,7 @@ function useLogins(overview: Overview | null) {
   const [logins, setLogins] = useState<Logins>({});
   const [round, setRound] = useState(0);
   const known = useRef<Logins>({});
+  const last = useRef(Promise.resolve());
 
   useEffect(() => {
     const again = () => setRound((count) => count + 1);
@@ -182,24 +210,26 @@ function useLogins(overview: Overview | null) {
 
   useEffect(() => {
     let current = true;
-    (async () => {
+    const ask = async () => {
       const present: [string, string][] = JSON.parse(wanted);
       // Forgets deleted accounts, so a new one with the same name starts fresh.
       known.current = Object.fromEntries(
         Object.entries(known.current).filter(([name]) => present.some(([one]) => one === name)),
       );
-      // One at a time, because each question starts the agent.
+      setLogins(known.current);
       for (const [account, agent] of present) {
+        if (!current) return;
         if (known.current[account]?.[agent] === true) continue;
         const answer = await api.loginStatus(agent, account).catch(() => null);
-        if (!current) return;
         known.current = {
           ...known.current,
           [account]: { ...known.current[account], [agent]: answer },
         };
         setLogins(known.current);
       }
-    })();
+    };
+    // One question at a time, because each one starts the agent.
+    last.current = last.current.then(ask);
     return () => {
       current = false;
     };

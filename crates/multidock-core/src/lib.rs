@@ -6,6 +6,8 @@
 
 pub mod account;
 pub mod agent;
+#[cfg_attr(not(unix), allow(dead_code))]
+mod bar;
 pub mod browser;
 pub mod environment;
 mod error;
@@ -14,6 +16,8 @@ pub mod launch;
 pub mod name;
 pub mod paths;
 pub mod process;
+#[cfg(unix)]
+mod pty;
 pub mod session;
 pub mod settings;
 pub mod shortcut;

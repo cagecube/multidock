@@ -47,6 +47,17 @@ export function SettingsDialog({ system, agents, onSettings, onChange, onClose }
           <small>No supported terminal was found, so command-line agents can't open.</small>
         )}
       </label>
+      <label className="choice">
+        <input
+          type="checkbox"
+          checked={settings.check_updates}
+          onChange={(event) => save({ check_updates: event.target.checked })}
+        />
+        <span>
+          Look for new versions
+          <small>Asks GitHub once a day. Nothing about you or your accounts is sent.</small>
+        </span>
+      </label>
       <Problem message={problem} />
 
       <section>
@@ -90,8 +101,35 @@ export function SettingsDialog({ system, agents, onSettings, onChange, onClose }
               : "No browser was found that can open a private window"}
           </dd>
         </dl>
+        <UpdateCheck version={system.version} />
       </section>
     </Dialog>
+  );
+}
+
+function UpdateCheck({ version }: { version: string }) {
+  const [result, setResult] = useState("");
+  const { busy, problem, run } = useTask();
+  return (
+    <>
+      <div className="row">
+        <span role="status">{result}</span>
+        <button
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              const found = await api.checkUpdate();
+              setResult(
+                found ? `Version ${found.version} is available.` : `${version} is the newest version.`,
+              );
+            })
+          }
+        >
+          Check for updates
+        </button>
+      </div>
+      <Problem message={problem} />
+    </>
   );
 }
 

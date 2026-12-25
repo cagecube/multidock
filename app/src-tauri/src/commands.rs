@@ -16,7 +16,7 @@ use multidock_core::terminal::{Request, Terminal};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
-use crate::{App, multidock, tray};
+use crate::{App, multidock, tray, update};
 
 /// Errors reach the window as text to show.
 type Reply<T> = Result<T, String>;
@@ -149,12 +149,28 @@ pub fn system(state: State<App>) -> Reply<System> {
 }
 
 #[tauri::command(async)]
-pub fn save_settings(state: State<App>, theme: Theme, terminal: Option<String>) -> Reply<Settings> {
+pub fn save_settings(
+    state: State<App>,
+    theme: Theme,
+    terminal: Option<String>,
+    check_updates: bool,
+) -> Reply<Settings> {
     Settings::change(state.paths()?, |settings| {
         settings.theme = theme;
         settings.terminal = terminal;
+        settings.check_updates = check_updates;
     })
     .map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn check_update() -> Reply<Option<update::Update>> {
+    update::check()
+}
+
+#[tauri::command(async)]
+pub fn open_update_page() -> Reply<()> {
+    tauri_plugin_opener::open_url(update::page(), None::<&str>).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -169,20 +185,23 @@ pub fn create_account(
         return Err("Container mode isn't built yet. No account was created.".into());
     }
     let paths = state.paths()?;
-    let name = Accounts::new(paths).create(name.trim(), isolation).map_err(text)?.name;
-    edit(paths, &name, &color, &agents)
+    let name = name.trim();
+    let catalog = Catalog::load(paths).map_err(text)?;
+    let agents = choose(&catalog, &agents)?;
+    // A deleted account with this name may have left its folder choice behind.
+    Settings::set_project(paths, name, None).map_err(text)?;
+    Accounts::new(paths).create_with(name, isolation, Some(&color), &agents).map(drop).map_err(text)
+}
+
+fn choose<'a>(catalog: &'a Catalog, ids: &[String]) -> Reply<Vec<&'a Agent>> {
+    ids.iter().map(|id| catalog.get(id)).collect::<Result<_, _>>().map_err(text)
 }
 
 #[tauri::command(async)]
 pub fn edit_account(state: State<App>, name: String, color: String, agents: Vec<String>) -> Reply<()> {
-    edit(state.paths()?, &name, &color, &agents)
-}
-
-fn edit(paths: &Paths, name: &str, color: &str, agents: &[String]) -> Reply<()> {
+    let paths = state.paths()?;
     let catalog = Catalog::load(paths).map_err(text)?;
-    let agents: Vec<&Agent> =
-        agents.iter().map(|id| catalog.get(id)).collect::<Result<_, _>>().map_err(text)?;
-    Accounts::new(paths).edit(name, color, &agents).map_err(text)
+    Accounts::new(paths).edit(&name, &color, &choose(&catalog, &agents)?).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -229,7 +248,13 @@ pub fn start_agent(app: &AppHandle, agent: &str, account: &str, sign_in: bool) -
 
     // Finds most problems now, so the message appears here and not in a new terminal.
     let account = Accounts::new(paths).get(&request.account).map_err(text)?;
-    let launcher = Launcher { paths, catalog: &catalog, keys: &SystemKeychain, link_opener: None };
+    let launcher = Launcher {
+        paths,
+        catalog: &catalog,
+        keys: &SystemKeychain,
+        link_opener: None,
+        account_row: false,
+    };
     launcher.prepare(&account, agent, &request.project, &[], std::env::vars_os()).map_err(text)?;
 
     match agent.kind {
@@ -269,7 +294,13 @@ pub fn login_status(state: State<App>, agent: String, account: String) -> Reply<
     let paths = state.paths()?;
     let catalog = Catalog::load(paths).map_err(text)?;
     let account = Accounts::new(paths).get(&account).map_err(text)?;
-    let launcher = Launcher { paths, catalog: &catalog, keys: &SystemKeychain, link_opener: None };
+    let launcher = Launcher {
+        paths,
+        catalog: &catalog,
+        keys: &SystemKeychain,
+        link_opener: None,
+        account_row: false,
+    };
     launcher.has_login(&account, catalog.get(&agent).map_err(text)?).map_err(text)
 }
 

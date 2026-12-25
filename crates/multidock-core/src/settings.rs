@@ -17,14 +17,22 @@ pub enum Theme {
 }
 
 /// Choices made in the app.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
     /// The terminal to open agents in. `None` picks the system's default.
     pub terminal: Option<String>,
+    /// Whether the app may ask GitHub for the newest version.
+    pub check_updates: bool,
     /// The project folder last used by each account, by account folder name.
     pub projects: BTreeMap<String, PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { theme: Theme::default(), terminal: None, check_updates: true, projects: BTreeMap::new() }
+    }
 }
 
 impl Settings {

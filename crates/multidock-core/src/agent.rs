@@ -43,6 +43,10 @@ pub struct Agent {
     /// Variables to set. `{data}` is the account's folder.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Variables that make the agent use the full screen, which the row with the
+    /// account's name needs. Set only when that row is shown.
+    #[serde(default)]
+    pub full_screen_env: BTreeMap<String, String>,
     /// Folders to create inside `{data}` before starting.
     #[serde(default)]
     pub folders: Vec<String>,
@@ -109,7 +113,7 @@ impl Agent {
                 return Err(format!("\"{folder}\" must be inside the account's folder"));
             }
         }
-        for name in self.env.keys().chain(&self.api_key_env) {
+        for name in self.env.keys().chain(self.full_screen_env.keys()).chain(&self.api_key_env) {
             if name.is_empty() || name.contains(['=', '\0']) {
                 return Err(format!("{name:?} is not a variable name"));
             }
@@ -231,7 +235,7 @@ impl CustomAgent {
             error => error,
         })?;
         write_private(&paths.custom_agents().join(format!("{id}.toml")), text.as_bytes())?;
-        Agent::parse("", &text)
+        Ok(Agent { custom: true, ..Agent::parse("", &text)? })
     }
 }
 
@@ -287,11 +291,17 @@ impl Catalog {
         let _lock = paths.lock("agents")?;
         let catalog = Self::load(paths)?;
         let agent = catalog.get(id)?;
+        if !agent.custom {
+            return Err(Error::BuiltInAgent(agent.name.clone()));
+        }
         if Accounts::new(paths).list()?.iter().any(|account| account.agents.contains(&agent.id)) {
             return Err(Error::AgentInUse(agent.name.clone()));
         }
         for entry in fs::read_dir(paths.custom_agents()).map_err(Error::io(paths.custom_agents()))? {
             let path = entry.map_err(Error::io(paths.custom_agents()))?.path();
+            if path.extension().is_none_or(|extension| extension != "toml") {
+                continue;
+            }
             let text = fs::read_to_string(&path).unwrap_or_default();
             if Agent::parse("", &text).is_ok_and(|known| known.id == agent.id) {
                 fs::remove_file(&path).map_err(Error::io(&path))?;
@@ -355,6 +365,8 @@ mod tests {
             api_key_env: vec!["MINE_KEY".into()],
         };
         let agent = custom.clone().save(&paths).unwrap();
+        assert!(agent.custom);
+        assert!(matches!(Catalog::remove_custom(&paths, "claude"), Err(Error::BuiltInAgent(_))));
         assert!(custom.clone().save(&paths).is_err(), "already there");
         let loaded = Catalog::load(&paths).unwrap().get("my--agent").unwrap().clone();
         assert!(loaded.custom && loaded.separates_accounts());
