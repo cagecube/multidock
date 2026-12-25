@@ -29,7 +29,7 @@ function Invoke-Uninstall([string[]]$Options) {
 }
 
 # Saves a picture of the screen, and returns whether the window shows more than
-# an empty page. Its buttons are the only dark things in its upper part.
+# an empty page, which has only dark or only light parts.
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Native -Name Window -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] edges);
@@ -37,18 +37,21 @@ Add-Type -Namespace Native -Name Window -MemberDefinition @"
 function Test-Content([IntPtr]$Window, [string]$Path) {
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $canvas = [System.Drawing.Graphics]::FromImage($image)
+    $canvas.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+    $canvas.Dispose()
     $image.Save($Path)
     $edges = New-Object int[] 4
     if (-not [Native.Window]::GetWindowRect($Window, $edges)) { throw "The window has no position" }
-    $dark = 0
+    $dark = $light = 0
     for ($y = $edges[1] + 50; $y -lt [Math]::Min($edges[1] + 350, $area.Height); $y += 5) {
         for ($x = $edges[0] + 20; $x -lt [Math]::Min($edges[2] - 20, $area.Width); $x += 5) {
-            if ($image.GetPixel($x, $y).GetBrightness() -lt 0.3) { $dark++ }
+            $brightness = $image.GetPixel($x, $y).GetBrightness()
+            if ($brightness -lt 0.3) { $dark++ } elseif ($brightness -gt 0.7) { $light++ }
         }
     }
     $image.Dispose()
-    $dark -gt 50
+    $dark -gt 50 -and $light -gt 50
 }
 
 Invoke-Setup $Setup "/S"

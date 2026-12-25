@@ -213,6 +213,7 @@ impl<'a> Accounts<'a> {
             let sessions = Sessions::new(&paths);
             let _starting = sessions.lock()?;
             let _changing = paths.lock("accounts")?;
+            let _others = [paths.lock("agents")?, paths.lock("settings")?, paths.lock("bin")?];
             let accounts = Accounts::new(&paths);
             if let Some(session) = sessions.list_locked()?.into_iter().next() {
                 return Err(Error::AccountBusy(session.account));
