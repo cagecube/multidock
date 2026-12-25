@@ -108,8 +108,14 @@ impl Agent {
             }
         }
         for host in &self.sign_in_hosts {
-            let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
-            if host.is_empty() || !host.chars().all(plain) {
+            let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+            let valid = host.split('.').all(|part| {
+                (1..=63).contains(&part.len())
+                    && part.chars().all(plain)
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
+            });
+            if !valid {
                 return Err(format!("{host:?} is not a website name such as example.com"));
             }
         }
@@ -272,6 +278,8 @@ mod tests {
             "api_key_env = [\"A=B\"]",
             "sign_in_hosts = [\"https://example.com\"]",
             "sign_in_hosts = [\"a.com,b.com\"]",
+            "sign_in_hosts = [\"a..com\"]",
+            "sign_in_hosts = [\"-a.com\"]",
             "env = { MY_API_KEY = \"abc\" }",
         ] {
             assert!(Agent::parse("test", &format!("{CUSTOM}\n{extra}")).is_err(), "{extra}");

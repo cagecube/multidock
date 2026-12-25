@@ -253,7 +253,7 @@ impl Launcher<'_> {
 /// Pass its recorded identity if there is one.
 fn end(child: &mut Child, recorded: Option<ProcessId>) -> bool {
     // Until its exit has been collected, no other process can be given its ID.
-    let not_collected = matches!(child.try_wait(), Ok(None));
+    let not_collected = !matches!(child.try_wait(), Ok(Some(_)));
     let id = recorded.or_else(|| not_collected.then(|| process::identify(child.id())).flatten());
     let stopped = id.is_none_or(process::stop);
     // Clears its entry in the process table, without waiting for one that is stuck.

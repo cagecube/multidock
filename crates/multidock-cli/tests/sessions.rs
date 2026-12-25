@@ -63,6 +63,7 @@ impl Setup {
             .env("PATH", std::env::join_paths(path).unwrap())
             .env("MULTIDOCK_HOME", self.path("home"))
             .env("FAKE_AGENT_OUT", self.path("out"))
+            .env_remove("BROWSER")
             .stdin(Stdio::null());
         for name in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY"] {
             command.env(name, "inherited-secret");

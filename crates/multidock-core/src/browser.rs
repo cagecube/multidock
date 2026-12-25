@@ -154,6 +154,7 @@ pub(crate) fn redirect(env: &mut Vec<(OsString, OsString)>, opener: &Path, hosts
     // Inside another session, BROWSER is already Multidock.
     let user = find(env, USER_BROWSER).or_else(|| find(env, BROWSER));
     environment::set(env, USER_BROWSER, user.unwrap_or_default());
+    env.retain(|(name, _)| name != KEEP_OPEN);
     environment::set(env, BROWSER, opener);
     environment::set(env, SIGN_IN_HOSTS, hosts.join(","));
 }
@@ -187,30 +188,54 @@ pub fn open(link: &str) -> io::Result<bool> {
 
 fn open_normally(link: &str) -> io::Result<()> {
     let user = std::env::var_os(USER_BROWSER).filter(|value| !value.is_empty());
-    let programs: Vec<PathBuf> =
-        user.iter().flat_map(std::env::split_paths).filter_map(|name| which::which(name).ok()).collect();
     let mut system = if cfg!(windows) {
         let mut command = Command::new("rundll32");
-        command.arg("url.dll,FileProtocolHandler");
+        command.args(["url.dll,FileProtocolHandler", link]);
         command
     } else {
-        Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+        let mut command = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+        command.arg(link);
+        command
     };
     // xdg-open follows BROWSER too, and must not come back here.
     match &user {
         Some(user) => system.env(BROWSER, user),
         None => system.env_remove(BROWSER),
     };
-    let mut commands: Vec<Command> = programs.into_iter().map(Command::new).collect();
+    let mut commands: Vec<Command> = user
+        .iter()
+        .flat_map(std::env::split_paths)
+        .filter_map(|entry| {
+            let (program, args) = browser_command(entry.to_str()?, link)?;
+            let mut command = Command::new(program);
+            command.args(args);
+            Some(command)
+        })
+        .collect();
     commands.push(system);
     let mut result = Err(io::ErrorKind::NotFound.into());
     for mut command in commands {
-        result = detach(command.arg(link)).spawn().map(drop);
+        result = detach(&mut command).spawn().map(drop);
         if result.is_ok() {
             break;
         }
     }
     result
+}
+
+/// Reads one entry of the user's `BROWSER`: a program, which may be followed by
+/// arguments, where `%s` stands for the link.
+fn browser_command(entry: &str, link: &str) -> Option<(PathBuf, Vec<String>)> {
+    if let Ok(program) = which::which(entry) {
+        return Some((program, vec![link.to_string()]));
+    }
+    let mut words = entry.split_whitespace();
+    let program = which::which(words.next()?).ok()?;
+    let mut args: Vec<String> = words.map(|word| word.replace("%s", link)).collect();
+    if !entry.contains("%s") {
+        args.push(link.to_string());
+    }
+    Some((program, args))
 }
 
 /// Lets a process outlive the agent and stay out of its terminal.
@@ -379,14 +404,26 @@ mod tests {
         let value = |env: &[(OsString, OsString)], name: &str| {
             env.iter().find(|(known, _)| known == name).unwrap().1.clone()
         };
-        let mut env = vec![(BROWSER.into(), "mine".into())];
+        let mut env = vec![(BROWSER.into(), "mine".into()), (KEEP_OPEN.into(), "1".into())];
         // The second time stands for a session started inside a session.
         for _ in 0..2 {
             redirect(&mut env, Path::new("multidock"), &["a.com".into(), "b.com".into()]);
+            assert!(!env.iter().any(|(name, _)| name == KEEP_OPEN));
             assert_eq!(value(&env, BROWSER), "multidock");
             assert_eq!(value(&env, USER_BROWSER), "mine");
             assert_eq!(value(&env, SIGN_IN_HOSTS), "a.com,b.com");
         }
+    }
+
+    #[test]
+    fn follows_arguments_in_the_users_browser_setting() {
+        let program = std::env::current_exe().unwrap();
+        let name = program.to_str().unwrap();
+        let args = |entry: &str| browser_command(entry, "https://x.com").unwrap().1;
+        assert_eq!(args(name), ["https://x.com"]);
+        assert_eq!(args(&format!("{name} --new-window")), ["--new-window", "https://x.com"]);
+        assert_eq!(args(&format!("{name} --url=%s -x")), ["--url=https://x.com", "-x"]);
+        assert_eq!(browser_command("multidock-no-such-program", "x"), None);
     }
 
     #[test]

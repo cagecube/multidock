@@ -75,9 +75,12 @@ fn open_link(link: &str) -> ExitCode {
         // Reporting failure would make some agents open a normal window instead.
         Ok(false) => eprintln!(
             "multidock: No browser that can open a private window was found. \
-             Open the sign-in link in a private window yourself."
+             Open this sign-in link in a private window yourself: {}",
+            printable(link)
         ),
-        Err(error) => eprintln!("multidock: Couldn't open the link: {error}"),
+        Err(error) => {
+            eprintln!("multidock: Couldn't open this link: {error}\n{}", printable(link));
+        }
     }
     ExitCode::SUCCESS
 }
