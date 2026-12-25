@@ -7,6 +7,7 @@ use crate::account::{Account, Accounts, Isolation};
 use crate::agent::{Agent, Catalog, Kind, SYSTEM};
 use crate::keys::KeyStore;
 use crate::paths::{Paths, private_folder};
+use crate::process::ProcessId;
 use crate::session::{Session, Sessions};
 use crate::{Error, Result, browser, environment, process};
 
@@ -150,7 +151,7 @@ impl Launcher<'_> {
             // It ended before it could be recorded.
             Err(_) if matches!(child.try_wait(), Ok(Some(_))) => None,
             Err(error) => {
-                end(&mut child);
+                end(&mut child, None);
                 return Err(error);
             }
         };
@@ -189,12 +190,12 @@ impl Launcher<'_> {
         let session = match self.record(account, agent, launch, child.id()) {
             Ok(session) => session,
             Err(error) => {
-                end(&mut child);
+                end(&mut child, None);
                 return Err(error);
             }
         };
         if let Err(reason) = settle(agent, launch, &mut child) {
-            if !end(&mut child) {
+            if !end(&mut child, Some(session.process)) {
                 // Still listed, so the user can see it and try again.
                 return Err(Error::StopFailed(session.id));
             }
@@ -243,14 +244,18 @@ impl Launcher<'_> {
                 Err(_) => break,
             }
         }
-        end(&mut child);
+        end(&mut child, None);
         Ok(None)
     }
 }
 
 /// Stops a process we started, with everything it started. Returns whether it worked.
-fn end(child: &mut Child) -> bool {
-    let stopped = process::identify(child.id()).is_none_or(process::stop);
+/// Pass its recorded identity if there is one.
+fn end(child: &mut Child, recorded: Option<ProcessId>) -> bool {
+    // Until its exit has been collected, no other process can be given its ID.
+    let not_collected = matches!(child.try_wait(), Ok(None));
+    let id = recorded.or_else(|| not_collected.then(|| process::identify(child.id())).flatten());
+    let stopped = id.is_none_or(process::stop);
     // Clears its entry in the process table, without waiting for one that is stuck.
     let _ = child.try_wait();
     stopped

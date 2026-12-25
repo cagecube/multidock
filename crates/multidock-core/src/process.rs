@@ -58,13 +58,18 @@ impl Table {
         let mut next = 0;
         while next < tree.len() {
             let parent = tree[next];
+            next += 1;
+            // Its ID now belongs to another process, whose children aren't ours.
+            let current = self.0.process(Pid::from_u32(parent.pid));
+            if current.is_some_and(|process| process.start_time() != parent.started) {
+                continue;
+            }
             for child in children.get(&parent.pid).into_iter().flatten() {
                 // A child can't be older than its parent, unless the ID was reused.
                 if child.started >= parent.started && !tree.contains(child) {
                     tree.push(*child);
                 }
             }
-            next += 1;
         }
         tree
     }
@@ -120,17 +125,20 @@ fn wait_for_all(tree: &mut Vec<ProcessId>, limit: Duration, each: impl Fn(Proces
 /// a later process with the same ID can never receive the signal.
 #[cfg(target_os = "linux")]
 fn signal(id: ProcessId, signal: Signal) {
-    use rustix::process::{Pid, PidfdFlags, pidfd_open, pidfd_send_signal};
+    use rustix::io::Errno;
+    use rustix::process::{Pid, PidfdFlags, kill_process, pidfd_open, pidfd_send_signal};
     let Some(pid) = i32::try_from(id.pid).ok().and_then(Pid::from_raw) else { return };
     let signal = match signal {
         Signal::Term => rustix::process::Signal::TERM,
         _ => rustix::process::Signal::KILL,
     };
-    if let Ok(process) = pidfd_open(pid, PidfdFlags::empty())
-        && identify(id.pid) == Some(id)
-    {
-        // It may have ended already, which is the result we want.
-        let _ = pidfd_send_signal(process, signal);
+    let same = || identify(id.pid) == Some(id);
+    let sent = pidfd_open(pid, PidfdFlags::empty())
+        .and_then(|process| if same() { pidfd_send_signal(process, signal) } else { Ok(()) });
+    // Old kernels and some containers don't allow this, so check and signal by
+    // ID instead. If the process has already gone, there is nothing to do.
+    if sent.is_err_and(|error| error != Errno::SRCH) && same() {
+        let _ = kill_process(pid, signal);
     }
 }
 
@@ -167,6 +175,8 @@ mod tests {
         let reaper = std::thread::spawn(move || shell.wait());
         let before = Table::read().tree(vec![root]);
         assert!(before.len() >= 2, "{before:?}");
+        let stale = ProcessId { started: root.started - 100, ..root };
+        assert_eq!(Table::read().tree(vec![stale]), [stale], "children of a reused ID aren't ours");
         assert!(stop(root));
         reaper.join().unwrap().unwrap();
         assert!(!running(before).contains(&true));
