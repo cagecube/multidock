@@ -188,9 +188,9 @@ pub fn create_account(
     let name = name.trim();
     let catalog = Catalog::load(paths).map_err(text)?;
     let agents = choose(&catalog, &agents)?;
+    Accounts::new(paths).create_with(name, isolation, Some(&color), &agents).map_err(text)?;
     // A deleted account with this name may have left its folder choice behind.
-    Settings::set_project(paths, name, None).map_err(text)?;
-    Accounts::new(paths).create_with(name, isolation, Some(&color), &agents).map(drop).map_err(text)
+    Settings::set_project(paths, name, None).map(drop).map_err(text)
 }
 
 fn choose<'a>(catalog: &'a Catalog, ids: &[String]) -> Reply<Vec<&'a Agent>> {

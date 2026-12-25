@@ -51,12 +51,19 @@ export function App() {
   const checkUpdates = system?.settings.check_updates ?? false;
   useEffect(() => {
     if (!checkUpdates) return;
+    let current = true;
     // Being offline is no reason for a message. Settings has a button that shows one.
     const check = () =>
-      api.checkUpdate().then((found) => setUpdate(found?.version ?? null), () => {});
+      api.checkUpdate().then(
+        (found) => current && setUpdate(found?.version ?? null),
+        () => {},
+      );
     check();
     const timer = setInterval(check, UPDATE_CHECK_MS);
-    return () => clearInterval(timer);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
   }, [checkUpdates]);
 
   const ready = overview !== null && system !== null;

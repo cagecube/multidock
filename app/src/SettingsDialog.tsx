@@ -55,7 +55,10 @@ export function SettingsDialog({ system, agents, onSettings, onChange, onClose }
         />
         <span>
           Look for new versions
-          <small>Asks GitHub once a day. Nothing about you or your accounts is sent.</small>
+          <small>
+            Asks GitHub when Multidock opens, then once a day. Nothing about you or your accounts is
+            sent.
+          </small>
         </span>
       </label>
       <Problem message={problem} />

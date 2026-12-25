@@ -21,6 +21,7 @@ which = "8"
 portable-pty = "0.9"
 rustix = { version = "1", features = ["process", "termios"] }
 signal-hook = "0.3"
+unicode-width = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }

@@ -25,6 +25,6 @@ Two things keep accounts apart, and an agent needs both:
 
 `sign_in_hosts` works only if the agent opens links with the program named in the `BROWSER` variable.
 
-Never put a key in this file. Multidock refuses variables whose names look like secrets. Keys belong in the system keychain, one per account: choose Edit on the account, type the key next to the agent and choose "Save key".
+Never put a key in this file. Multidock refuses variables whose names look like secrets. Keys belong in the system keychain, separately for each account and agent: choose Edit on the account, type the key next to the agent and choose "Save key".
 
 The files in this repository's `agents/` folder show the other settings. Each one is described in `crates/multidock-core/src/agent.rs`.

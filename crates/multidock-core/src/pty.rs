@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process_group, waitpid};
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 use signal_hook::consts::SIGWINCH;
 use signal_hook::iterator::Signals;
@@ -90,12 +90,17 @@ impl Agent {
 
     /// Ends an agent that can't be recorded.
     pub fn abandon(self) {
-        let _ = kill_process(self.process, Signal::KILL);
-        let _ = waitpid(Some(self.process), WaitOptions::empty());
+        end(self.process);
     }
 
     /// Connects the agent to the terminal until it ends. Returns its exit code.
+    /// If that fails, the agent is ended.
     pub fn attach(self, text: String, color: String) -> io::Result<i32> {
+        let process = self.process;
+        self.connect(text, color).inspect_err(|_| end(process))
+    }
+
+    fn connect(self, text: String, color: String) -> io::Result<i32> {
         let window = size()?;
         let output = Arc::new(Mutex::new(Output::new(text, color, window.rows, window.cols)));
         let mut reader = self.master.try_clone_reader().map_err(io::Error::other)?;
@@ -142,7 +147,9 @@ impl Agent {
         std::thread::spawn(move || {
             for _ in resized.forever() {
                 if let Ok(window) = size() {
-                    locked(&shared).resize(window.rows, window.cols);
+                    let mut output = locked(&shared);
+                    let _ = show(&output.resize(window.rows, window.cols));
+                    drop(output);
                     let _ = locked(&pty).resize(below(window));
                 }
             }
@@ -160,13 +167,20 @@ impl Agent {
         };
         let _ = end.recv_timeout(LAST_WORDS);
         let output = locked(&output);
-        show(output.finish())?;
+        // The agent has ended, so a terminal that has gone too is no failure.
+        let _ = show(output.finish());
         drop(terminal);
         // Still locked while the process ends, so a program that the agent left
         // behind can't write over the shell.
         std::mem::forget(output);
         Ok(code.unwrap_or(1))
     }
+}
+
+/// Ends an agent and what it started. It leads a process group of its own.
+fn end(process: Pid) {
+    let _ = kill_process_group(process, Signal::KILL);
+    let _ = waitpid(Some(process), WaitOptions::empty());
 }
 
 fn show(bytes: &[u8]) -> io::Result<()> {

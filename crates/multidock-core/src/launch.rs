@@ -151,11 +151,11 @@ impl Launcher<'_> {
                 starting(session);
             }
             let text = format!("{} - {}", account.name, agent.name);
-            let code = child.attach(text, account.color.clone()).map_err(failed)?;
+            let code = child.attach(text, account.color.clone());
             if let Some(session) = &session {
                 Sessions::new(self.paths).forget(session)?;
             }
-            return Ok(Outcome::Finished(ExitStatus::from_raw((code & 0xff) << 8)));
+            return Ok(Outcome::Finished(ExitStatus::from_raw((code.map_err(failed)? & 0xff) << 8)));
         }
         let session = self.record(account, agent, launch, std::process::id())?;
         starting(&session);

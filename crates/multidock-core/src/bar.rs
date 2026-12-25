@@ -7,6 +7,8 @@
 
 use std::io::Write;
 
+use unicode_width::UnicodeWidthChar;
+
 const ESC: u8 = 0x1b;
 /// Longer sequences are passed on as they are.
 const LONGEST: usize = 256;
@@ -27,8 +29,14 @@ fn row(text: &str, color: &str, columns: usize) -> String {
     };
     let brightness = u32::from(red) * 299 + u32::from(green) * 587 + u32::from(blue) * 114;
     let ink = if brightness > 150_000 { "38;2;0;0;0" } else { "38;2;255;255;255" };
-    let text: String = format!(" {text}").chars().take(columns).collect();
-    format!("\x1b[0;1;{ink};48;2;{red};{green};{blue}m{text:columns$}\x1b[0m")
+    let mut label = String::new();
+    let mut free = columns;
+    for character in " ".chars().chain(text.chars()) {
+        let Some(left) = free.checked_sub(character.width().unwrap_or(0)) else { break };
+        free = left;
+        label.push(character);
+    }
+    format!("\x1b[0;1;{ink};48;2;{red};{green};{blue}m{label}{:free$}\x1b[0m", "")
 }
 
 #[derive(Default)]
@@ -50,11 +58,22 @@ pub struct Output {
     state: State,
     full_screen: bool,
     redraw: bool,
+    /// Bytes that the current character still needs.
+    missing: u32,
 }
 
 impl Output {
     pub fn new(text: String, color: String, rows: u16, columns: u16) -> Self {
-        Self { text, color, rows, columns, state: State::Text, full_screen: false, redraw: false }
+        Self {
+            text,
+            color,
+            rows,
+            columns,
+            state: State::Text,
+            full_screen: false,
+            redraw: false,
+            missing: 0,
+        }
     }
 
     pub fn is_full_screen(&self) -> bool {
@@ -66,9 +85,16 @@ impl Output {
         format!("{}\r\n", row(&self.text, &self.color, self.columns.into())).into_bytes()
     }
 
-    pub fn resize(&mut self, rows: u16, columns: u16) {
+    /// Returns the new row, unless the agent is in the middle of a character or
+    /// sequence. Then the row follows with its next output.
+    pub fn resize(&mut self, rows: u16, columns: u16) -> Vec<u8> {
         (self.rows, self.columns) = (rows, columns);
         self.redraw = true;
+        let mut out = Vec::new();
+        if matches!(self.state, State::Text) && self.missing == 0 {
+            self.draw(&mut out);
+        }
+        out
     }
 
     /// Leaves the terminal usable if the agent ended without cleaning up.
@@ -81,10 +107,14 @@ impl Output {
         for &byte in input {
             match &mut self.state {
                 State::Text => {
-                    // Never in the middle of a character of several bytes.
-                    if self.redraw && byte < 0x80 {
+                    if self.redraw && self.missing == 0 {
                         self.draw(&mut out);
                     }
+                    self.missing = match byte {
+                        0x80..0xc0 => self.missing.saturating_sub(1),
+                        0xc0.. => byte.leading_ones().min(4) - 1,
+                        _ => 0,
+                    };
                     if byte == ESC {
                         self.state = State::Escape(vec![ESC]);
                     } else {
@@ -243,7 +273,7 @@ impl Input {
             report(sequence, &mut out);
             rest = after;
         }
-        // Only a report is held back. A lone Escape key must arrive at once.
+        // Only a report is held back. Escape and Alt+[ must arrive at once.
         if rest.starts_with(b"\x1b[") && (3..32).contains(&rest.len()) {
             self.held = rest.to_vec();
         } else {
@@ -341,13 +371,25 @@ mod tests {
     fn draws_the_row_again_after_clearing_and_resizing() {
         let mut output = full_screen();
         assert!(text(output.write(b"\x1b[2J")).contains("Work"));
-        output.resize(50, 10);
-        // Waits for the end of the character.
-        assert_eq!(output.write(&"é".as_bytes()[1..]), "é".as_bytes()[1..]);
-        let shown = text(output.write(b"x"));
+        let shown = text(output.resize(50, 10));
         assert!(shown.starts_with("\x1b7\x1b[2;50r\x1b[1;1H"), "{shown:?}");
-        assert!(shown.contains("m Work - Cl\x1b") && shown.ends_with("\x1b8x"), "{shown:?}");
+        assert!(shown.contains("m Work - Cl\x1b") && shown.ends_with("\x1b8"), "{shown:?}");
         assert_eq!(output.write(b"x"), b"x");
+
+        // Waits for the end of the character.
+        let (start, end) = "é".as_bytes().split_at(1);
+        assert_eq!(output.write(start), start);
+        assert_eq!(output.resize(40, 10), b"");
+        assert_eq!(output.write(end), end);
+        let shown = text(output.write("é".as_bytes()));
+        assert!(shown.starts_with("\x1b7\x1b[2;40r") && shown.ends_with("\x1b8é"), "{shown:?}");
+        assert_eq!(output.write(b"x"), b"x");
+    }
+
+    #[test]
+    fn fills_the_row_with_wide_characters() {
+        assert!(row("日本", "#112233", 8).contains("m 日本   \x1b"));
+        assert!(row("日本", "#112233", 4).contains("m 日 \x1b"));
     }
 
     #[test]
