@@ -25,6 +25,7 @@ rustix = { version = "1", features = ["process"] }
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(windows)'.dependencies]
+mslnk = "0.1.8"
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
 
 [lints]

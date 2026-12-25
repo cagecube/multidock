@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/multidock-core", "crates/multidock-cli"]
+members = ["crates/multidock-core", "crates/multidock-cli", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

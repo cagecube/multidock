@@ -9,7 +9,7 @@ use crate::paths::{Paths, write_private};
 use crate::session::Sessions;
 use crate::{Error, Result, name};
 
-const COLORS: [&str; 6] = ["#2563eb", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#0d9488"];
+pub const COLORS: [&str; 6] = ["#2563eb", "#16a34a", "#d97706", "#db2777", "#7c3aed", "#0d9488"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,7 +41,7 @@ pub struct Account {
 }
 
 /// What deleting an account would remove.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removal {
     pub folder: PathBuf,
     pub agents: Vec<String>,
@@ -102,6 +102,33 @@ impl<'a> Accounts<'a> {
             if !account.agents.contains(&agent.id) {
                 account.agents.push(agent.id.clone());
             }
+        })
+    }
+
+    /// Changes what the user can choose about an account.
+    pub fn edit(&self, account_name: &str, color: &str, agents: &[&Agent]) -> Result<()> {
+        let digits = color.strip_prefix('#').unwrap_or_default();
+        if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(Error::InvalidColor(color.escape_default().to_string()));
+        }
+        self.update(account_name, |account| {
+            account.color = color.to_string();
+            account.agents = agents.iter().map(|agent| agent.id.clone()).collect();
+        })
+    }
+
+    /// Deletes an API key from the keychain.
+    pub fn remove_key(&self, store: &dyn KeyStore, account_name: &str, key: &KeyRef) -> Result<()> {
+        name::folder_for(account_name)?;
+        self.change(|accounts| {
+            let index = find(accounts, account_name)
+                .ok_or_else(|| Error::UnknownAccount(account_name.to_string()))?;
+            let account = &mut accounts[index];
+            if account.keys.contains(key) {
+                store.delete(&account.name, &key.agent, &key.variable)?;
+                account.keys.retain(|known| known != key);
+            }
+            Ok(())
         })
     }
 

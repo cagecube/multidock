@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use multidock_core::keys::SystemKeychain;
 use multidock_core::launch::{Launcher, Outcome};
 use multidock_core::paths::Paths;
 use multidock_core::session::Sessions;
+use multidock_core::terminal::Request;
 use multidock_core::{Error, Result, environment};
 
 const PROFILE_NOTICE: &str = "Profile mode keeps each account's login, settings and sessions separate. \
@@ -36,10 +37,16 @@ enum Commands {
         /// Project folder [default: the current folder]
         #[arg(long, value_name = "PATH")]
         project: Option<PathBuf>,
+        /// Keep the window open to show an error
+        #[arg(long, hide = true)]
+        pause_on_error: bool,
         /// Arguments for the agent
         #[arg(last = true)]
         args: Vec<OsString>,
     },
+    /// Start what a Multidock shortcut file describes
+    #[command(hide = true)]
+    OpenFile { file: PathBuf },
     /// List running sessions
     List,
     /// Stop a session
@@ -58,7 +65,11 @@ fn main() -> ExitCode {
         return open_link(&link);
     }
     let result = match Cli::parse().command {
-        Commands::Run { agent, account, project, args } => run(&agent, &account, project, &args),
+        Commands::Run { agent, account, project, pause_on_error, args } => {
+            let result = run(&agent, &account, project, &args);
+            if pause_on_error { pause(result) } else { result }
+        }
+        Commands::OpenFile { file } => pause(open_file(&file)),
         Commands::List => list(),
         Commands::Stop { session } => stop(&session),
         Commands::Doctor => doctor(),
@@ -67,6 +78,25 @@ fn main() -> ExitCode {
         eprintln!("multidock: {}", printable(&error.to_string()));
         ExitCode::FAILURE
     })
+}
+
+/// Shows an error until the user has read it, because the window closes with us.
+fn pause(result: Result<ExitCode>) -> Result<ExitCode> {
+    if let Err(error) = &result
+        && std::io::stdin().is_terminal()
+    {
+        eprintln!("multidock: {}", printable(&error.to_string()));
+        eprintln!("Press Enter to close.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+        return Ok(ExitCode::FAILURE);
+    }
+    result
+}
+
+fn open_file(file: &Path) -> Result<ExitCode> {
+    let request = Request::from_file(file)?;
+    let args: Vec<OsString> = request.args.into_iter().map(OsString::from).collect();
+    run(&request.agent, &request.account, Some(request.project), &args)
 }
 
 fn open_link(link: &str) -> ExitCode {

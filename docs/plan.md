@@ -18,6 +18,7 @@ docs/
 - **Accounts** are created when `multidock run` meets a new name, after asking. They live in the user's data folder, private to the current user, with one subfolder per agent. The Windows location for Claude desktop waits for a Windows test.
 - **Launching** builds a list of arguments, never a shell string, and a cleaned environment. Terminals that only accept a command string are not supported.
 - **Sign-in pages** of agents that follow the `BROWSER` variable open in a private window with a temporary profile, so a browser already signed in to one account can't sign in another. Without a suitable browser nothing opens, and the agent shows its link instead.
+- **The app** opens command-line agents in the user's terminal, which runs the `multidock` command. Its first check happens in the app, so most problems show there. On macOS the built-in terminal only opens files, so the app writes one whose first line names `multidock` as its interpreter. No shell reads the arguments.
 - **API keys** go in the system keychain and are handed to the agent as a variable at launch. Processes of the same user may be able to read it there.
 - **Sessions** are recorded with process ID and start time, so `stop` never ends an unrelated process that reused the number.
 - **Logins** are never opened. `doctor` asks the agent's own status command where it has one, and otherwise says unknown. A saved login can still have expired.

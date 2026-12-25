@@ -1,0 +1,26 @@
+[package]
+name = "multidock-app"
+description = "The Multidock desktop app"
+version.workspace = true
+edition.workspace = true
+# Set by Tauri and its plugins.
+rust-version = "1.94"
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+multidock-core = { path = "../../crates/multidock-core" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+which = "8"
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -124,6 +124,17 @@ Run on the same Ubuntu computer, as an ordinary user. The first four used the `m
 - Two Claude desktop accounts, launched at the same moment, opened 10 seconds apart and shared one encryption key. Chromium's sandbox stayed on.
 - A made-up API key was saved, read and deleted in a real GNOME Keyring, by a test of the core library. No command saves keys yet.
 
+## Stage 3 check on Linux
+
+The real app ran in a virtual display with XTerm, as an ordinary user:
+
+- Accounts were added with the keyboard alone. Two Claude Code sessions opened in their own terminals, titled "Work - Claude Code" and "Client A - Claude Code".
+- The session list showed both, and stopping one left the other open.
+- Claude desktop started and stopped from its account card.
+- A second start of the app showed the window that was already open.
+
+Not tested: other terminals, the tray icon on a real desktop, and anything on macOS or Windows beyond building and the automated tests.
+
 ## Still needs a person or another computer
 
 1. Sign in to two real accounts of one agent, restart, and confirm both are still signed in.

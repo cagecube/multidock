@@ -15,5 +15,8 @@ pub mod name;
 pub mod paths;
 pub mod process;
 pub mod session;
+pub mod settings;
+pub mod shortcut;
+pub mod terminal;
 
 pub use error::{Error, Result};
