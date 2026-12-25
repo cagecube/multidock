@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::environment;
+use crate::process::without_window;
 
 const BROWSER: &str = "BROWSER";
 /// The user's own `BROWSER`, for links that aren't sign-in pages.
@@ -274,7 +275,8 @@ fn default_browser() -> Option<String> {
     } else {
         ("xdg-settings", &["get", "default-web-browser"])
     };
-    let output = Command::new(program).args(args).stdin(Stdio::null()).output().ok()?;
+    let mut command = Command::new(program);
+    let output = without_window(&mut command).args(args).stdin(Stdio::null()).output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     if cfg!(target_os = "macos") { https_handler(&text) } else { Some(text) }
 }

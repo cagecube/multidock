@@ -33,7 +33,32 @@ function Invoke-Uninstall([string[]]$Options) {
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Native -Name Window -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] edges);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, IntPtr title);
 "@
+
+# Counts the console windows on the screen, old and new style.
+function Measure-Consoles {
+    $count = 0
+    foreach ($kind in "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS") {
+        $window = [IntPtr]::Zero
+        while (($window = [Native.Window]::FindWindowEx([IntPtr]::Zero, $window, $kind, [IntPtr]::Zero)) -ne [IntPtr]::Zero) {
+            if ([Native.Window]::IsWindowVisible($window)) { $count++ }
+        }
+    }
+    $count
+}
+
+# Waits a second, and fails if the app opens a console window meanwhile.
+function Wait-Second {
+    $end = (Get-Date).AddSeconds(1)
+    while ((Get-Date) -lt $end) {
+        if ((Measure-Consoles) -gt $consoles) { throw "The app opened a console window" }
+        Start-Sleep -Milliseconds 20
+    }
+}
+
 function Test-Content([IntPtr]$Window, [string]$Path) {
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
@@ -58,9 +83,10 @@ Invoke-Setup $Setup "/S"
 & "$folder\multidock.exe" --version
 if ($LASTEXITCODE -ne 0) { throw "The command doesn't start" }
 
+$consoles = Measure-Consoles
 $app = Start-Process "$folder\multidock-app.exe" -PassThru
 foreach ($second in 1..60) {
-    Start-Sleep 1
+    Wait-Second
     $app.Refresh()
     if ($app.HasExited) { throw "The app closed by itself" }
     if ($app.MainWindowTitle -eq "Multidock") { break }
@@ -70,7 +96,7 @@ $shown = $false
 foreach ($second in 1..60) {
     $shown = Test-Content $app.MainWindowHandle "$shots\windows.png"
     if ($shown) { break }
-    Start-Sleep 1
+    Wait-Second
 }
 if (-not $shown) { throw "The window stayed empty" }
 Write-Output "The page appeared after $second seconds"

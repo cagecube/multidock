@@ -10,6 +10,7 @@ use multidock_core::environment;
 use multidock_core::keys::SystemKeychain;
 use multidock_core::launch::Launcher;
 use multidock_core::paths::Paths;
+use multidock_core::process::without_window;
 use multidock_core::session::Sessions;
 use multidock_core::settings::{Settings, Theme};
 use multidock_core::shortcut;
@@ -270,12 +271,7 @@ pub fn start_agent(app: &AppHandle, agent: &str, account: &str, sign_in: bool) -
 fn open_desktop(multidock: &std::path::Path, request: &Request) -> Reply<()> {
     let mut command = Command::new(multidock);
     command.args(request.args()).stdin(Stdio::null()).stdout(Stdio::null());
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    }
-    let output = command.stderr(Stdio::piped()).output().map_err(text)?;
+    let output = without_window(&mut command).stderr(Stdio::piped()).output().map_err(text)?;
     if output.status.success() {
         return Ok(());
     }

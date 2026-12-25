@@ -164,12 +164,13 @@ fn create_private(path: &Path) -> Result<()> {
 /// Gives full control to the current user and the system, and to nobody else.
 #[cfg(windows)]
 fn restrict(path: &Path) -> Result<()> {
+    use crate::process::without_window;
     let failed = |reason: String| Error::Permissions { path: path.to_path_buf(), reason };
     let system = std::env::var_os("SystemRoot")
         .map(|root| PathBuf::from(root).join("System32"))
         .ok_or_else(|| failed("the variable SystemRoot is not set".into()))?;
     let run = |program: &str, args: &[&std::ffi::OsStr]| {
-        let output = std::process::Command::new(system.join(program))
+        let output = without_window(&mut std::process::Command::new(system.join(program)))
             .args(args)
             .output()
             .map_err(|error| failed(error.to_string()))?;

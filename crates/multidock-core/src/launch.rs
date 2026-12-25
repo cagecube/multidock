@@ -257,8 +257,7 @@ impl Launcher<'_> {
         }
         let args: Vec<OsString> = agent.status_args.iter().map(OsString::from).collect();
         let launch = self.prepare(account, agent, self.paths.root(), &args, environment::inherited())?;
-        let mut child = launch
-            .command()
+        let mut child = process::without_window(&mut launch.command())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
