@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/multidock-core", "crates/multidock-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

@@ -15,19 +15,20 @@ docs/
 ## How it works
 
 - **Agent files** hold the program name, folder variable, extra variables and arguments, variables to remove, sign-in command, and which systems were tested. Adding a typical agent means adding a file.
-- **Accounts** live in the user's data folder, private to the current user, with one subfolder per agent. The Windows location for Claude desktop waits for a Windows test.
+- **Accounts** are created when `multidock run` meets a new name, after asking. They live in the user's data folder, private to the current user, with one subfolder per agent. The Windows location for Claude desktop waits for a Windows test.
 - **Launching** builds a list of arguments, never a shell string, and a cleaned environment. Terminals that only accept a command string are not supported.
+- **Sign-in pages** of agents that follow the `BROWSER` variable open in a private window with a temporary profile, so a browser already signed in to one account can't sign in another. Without a suitable browser nothing opens, and the agent shows its link instead.
 - **API keys** go in the system keychain and are handed to the agent as a variable at launch. Processes of the same user may be able to read it there.
 - **Sessions** are recorded with process ID and start time, so `stop` never ends an unrelated process that reused the number.
-- **Logins** are never opened. "Signed in" comes from the agent's own status command where it has one, and otherwise shows as unknown.
+- **Logins** are never opened. `doctor` asks the agent's own status command where it has one, and otherwise says unknown. A saved login can still have expired.
 
 ## Per-agent handling
 
 | Agent | Extra handling |
 |---|---|
-| Claude Code | None |
-| Codex | Create the folder first, keep all logins in files |
-| Grok | Keep the account folder private; warn that `~/.claude` and `~/.cursor` settings may be shared |
+| Claude Code | Private window for sign-in |
+| Codex | Create the folder first, keep all logins in files, private window for sign-in on Linux |
+| Grok | Keep the account folder private; warn that `~/.claude` and `~/.cursor` settings may be shared; private window for sign-in on Linux |
 | Gemini | Always set `GEMINI_FORCE_FILE_STORAGE=true`; offer API-key and business sign-in only |
 | Claude desktop | Start one at a time, guide sign-in one account at a time, and confirm the chosen folder is really used. If not, stop and say so |
 
@@ -45,7 +46,7 @@ From stage 2, GitHub Actions runs the unit and fake-agent tests on all three sys
 ## Risks
 
 - **Claude desktop has no official support for several accounts that we found.** An update can break it, as 2.42304 did on Windows.
-- **The Gemini fix uses a variable we did not find in the docs.** `doctor` and a test will check it.
+- **The Gemini fix uses a variable we did not find in the docs.** A test checks that Multidock always sets it. After a Gemini update, repeat the two-account check in the findings.
 - **Profile mode does not protect files.** The interface will say so on every Profile account.
 
 ## Needed from the project owner

@@ -1,0 +1,25 @@
+[package]
+name = "multidock-cli"
+description = "The multidock command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "multidock"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+multidock-core = { path = "../multidock-core" }
+
+[target.'cfg(windows)'.dependencies]
+ctrlc = "3"
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+
+[lints]
+workspace = true
