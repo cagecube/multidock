@@ -62,8 +62,18 @@ mod tests {
     #[test]
     #[ignore = "writes a made-up key to the real system keychain"]
     fn keychain_keeps_accounts_apart() {
+        struct Cleanup(String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                for account in ["Test A", "Test B"] {
+                    let _ = SystemKeychain.delete(account, &self.0, "TEST_API_KEY");
+                }
+            }
+        }
         let store = SystemKeychain;
-        let (agent, variable) = ("multidock-test", "TEST_API_KEY");
+        // No real agent ID contains a slash, so this can't touch a real key.
+        let cleanup = Cleanup(format!("test/{}", std::process::id()));
+        let (agent, variable) = (cleanup.0.as_str(), "TEST_API_KEY");
         for account in ["Test A", "Test B"] {
             store.set(account, agent, variable, account).unwrap();
         }
@@ -71,6 +81,5 @@ mod tests {
         store.delete("Test A", agent, variable).unwrap();
         assert!(store.get("Test A", agent, variable).is_err());
         assert_eq!(store.get("Test B", agent, variable).unwrap(), "Test B");
-        store.delete("Test B", agent, variable).unwrap();
     }
 }

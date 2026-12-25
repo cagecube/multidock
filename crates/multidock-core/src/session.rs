@@ -42,6 +42,16 @@ impl<'a> Sessions<'a> {
 
     /// Lists running sessions, oldest first, and forgets the ones that ended.
     pub fn list(&self) -> Result<Vec<Session>> {
+        let _lock = self.lock()?;
+        self.list_locked()
+    }
+
+    pub(crate) fn lock(&self) -> Result<fs::File> {
+        self.paths.lock("sessions")
+    }
+
+    /// As [`Sessions::list`], for a caller that already holds the lock.
+    pub(crate) fn list_locked(&self) -> Result<Vec<Session>> {
         let folder = self.paths.sessions();
         let mut saved = Vec::new();
         for entry in fs::read_dir(&folder).map_err(Error::io(&folder))? {
@@ -62,7 +72,7 @@ impl<'a> Sessions<'a> {
             if alive {
                 sessions.push(session);
             } else {
-                self.forget(&session)?;
+                self.forget_locked(&session)?;
             }
         }
         sessions.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
@@ -76,7 +86,7 @@ impl<'a> Sessions<'a> {
             .ok_or_else(|| Error::UnknownSession(id.escape_default().to_string()))
     }
 
-    /// Records a session. The caller must hold the "sessions" lock.
+    /// Records a session. The caller must hold the lock.
     pub(crate) fn record(
         &self,
         account: &str,
@@ -84,7 +94,7 @@ impl<'a> Sessions<'a> {
         project: &Path,
         process: ProcessId,
     ) -> Result<Session> {
-        let used: Vec<String> = self.list()?.into_iter().map(|session| session.id).collect();
+        let used: Vec<String> = self.list_locked()?.into_iter().map(|session| session.id).collect();
         let base = format!("{}-{agent}", name::folder_for(account)?);
         let id = (1..)
             .map(|number| format!("{base}-{number}"))
@@ -94,7 +104,8 @@ impl<'a> Sessions<'a> {
             id,
             account: account.to_string(),
             agent: agent.to_string(),
-            project: project.to_path_buf(),
+            // For display only. Paths that aren't valid text can't be saved as they are.
+            project: project.to_string_lossy().into_owned().into(),
             process,
             started_at: now(),
         };
@@ -105,6 +116,11 @@ impl<'a> Sessions<'a> {
 
     /// Removes a record, unless the ID now belongs to a newer session.
     pub(crate) fn forget(&self, session: &Session) -> Result<()> {
+        let _lock = self.lock()?;
+        self.forget_locked(session)
+    }
+
+    fn forget_locked(&self, session: &Session) -> Result<()> {
         let path = self.file(&session.id);
         let current = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         if current.as_ref() != Some(session) {
@@ -142,8 +158,10 @@ mod tests {
         let alive = process::identify(std::process::id()).unwrap();
         let dead = ProcessId { started: 1, ..alive };
         let project = Path::new("/project");
+        let lock = sessions.lock().unwrap();
         let first = sessions.record("Client A", "codex", project, alive).unwrap();
         let second = sessions.record("Client A", "codex", project, dead).unwrap();
+        drop(lock);
         assert_eq!((first.id.as_str(), second.id.as_str()), ("client-a-codex-1", "client-a-codex-2"));
         assert_eq!(sessions.list().unwrap(), [first]);
         assert!(matches!(sessions.stop("client-a-codex-2"), Err(Error::UnknownSession(_))));

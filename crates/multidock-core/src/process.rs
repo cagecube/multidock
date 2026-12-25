@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, System};
 
 const GRACE: Duration = Duration::from_secs(5);
 
@@ -20,8 +20,16 @@ struct Table(System);
 
 impl Table {
     fn read() -> Self {
+        Self::load(ProcessesToUpdate::All)
+    }
+
+    fn read_one(pid: u32) -> Self {
+        Self::load(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]))
+    }
+
+    fn load(which: ProcessesToUpdate) -> Self {
         let mut system = System::new();
-        system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        system.refresh_processes_specifics(which, true, ProcessRefreshKind::nothing());
         Self(system)
     }
 
@@ -32,8 +40,8 @@ impl Table {
         })
     }
 
-    /// The process and everything it started, parents first.
-    fn tree(&self, root: ProcessId) -> Vec<ProcessId> {
+    /// These processes and everything they started, parents first.
+    fn tree(&self, mut tree: Vec<ProcessId>) -> Vec<ProcessId> {
         let mut children: HashMap<u32, Vec<ProcessId>> = HashMap::new();
         for (pid, process) in self.0.processes() {
             // On Linux the table also lists threads.
@@ -47,7 +55,6 @@ impl Table {
                     .push(ProcessId { pid: pid.as_u32(), started: process.start_time() });
             }
         }
-        let mut tree = vec![root];
         let mut next = 0;
         while next < tree.len() {
             let parent = tree[next];
@@ -65,7 +72,7 @@ impl Table {
 
 /// Describes a running process, or `None` if it has already ended.
 pub fn identify(pid: u32) -> Option<ProcessId> {
-    let table = Table::read();
+    let table = Table::read_one(pid);
     let process = table.0.process(Pid::from_u32(pid))?;
     let id = ProcessId { pid, started: process.start_time() };
     table.get(id).map(|_| id)
@@ -76,37 +83,62 @@ pub fn running(ids: impl IntoIterator<Item = ProcessId>) -> Vec<bool> {
     ids.into_iter().map(|id| table.get(id).is_some()).collect()
 }
 
-/// Asks a process to stop, then ends it and anything it left behind.
+/// Asks a process to stop, then ends it and everything it started.
 /// Returns whether everything has gone.
+///
+/// A program that deliberately detached itself earlier is not found.
 pub fn stop(root: ProcessId) -> bool {
-    let table = Table::read();
-    let Some(process) = table.get(root) else { return true };
-    let tree = table.tree(root);
+    let mut tree = Table::read().tree(vec![root]);
     if cfg!(unix) {
-        process.kill_with(sysinfo::Signal::Term);
-        if wait_for_all(&tree, GRACE) {
+        signal(root, Signal::Term);
+        if wait_for_all(&mut tree, GRACE, |_| {}) {
             return true;
         }
     }
-    let table = Table::read();
-    for id in &tree {
-        if let Some(process) = table.get(*id) {
-            process.kill();
-        }
-    }
-    wait_for_all(&tree, GRACE)
+    wait_for_all(&mut tree, GRACE, |id| signal(id, Signal::Kill))
 }
 
-fn wait_for_all(ids: &[ProcessId], limit: Duration) -> bool {
+/// Waits until the processes have gone, adding any children they start meanwhile.
+fn wait_for_all(tree: &mut Vec<ProcessId>, limit: Duration, each: impl Fn(ProcessId)) -> bool {
     let deadline = Instant::now() + limit;
     loop {
-        if !running(ids.iter().copied()).contains(&true) {
+        let table = Table::read();
+        *tree = table.tree(std::mem::take(tree));
+        let mut alive = tree.iter().filter(|id| table.get(**id).is_some()).peekable();
+        if alive.peek().is_none() {
             return true;
         }
         if Instant::now() >= deadline {
             return false;
         }
+        alive.for_each(|id| each(*id));
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Signals exactly this process. Opening it before checking the start time means
+/// a later process with the same ID can never receive the signal.
+#[cfg(target_os = "linux")]
+fn signal(id: ProcessId, signal: Signal) {
+    use rustix::process::{Pid, PidfdFlags, pidfd_open, pidfd_send_signal};
+    let Some(pid) = i32::try_from(id.pid).ok().and_then(Pid::from_raw) else { return };
+    let signal = match signal {
+        Signal::Term => rustix::process::Signal::TERM,
+        _ => rustix::process::Signal::KILL,
+    };
+    if let Ok(process) = pidfd_open(pid, PidfdFlags::empty())
+        && identify(id.pid) == Some(id)
+    {
+        // It may have ended already, which is the result we want.
+        let _ = pidfd_send_signal(process, signal);
+    }
+}
+
+/// Signals this process, checking its start time immediately beforehand.
+#[cfg(not(target_os = "linux"))]
+fn signal(id: ProcessId, signal: Signal) {
+    if let Some(process) = Table::read_one(id.pid).get(id) {
+        process.kill_with(signal).unwrap_or_else(|| process.kill());
     }
 }
 
@@ -120,5 +152,23 @@ mod tests {
         let earlier = ProcessId { started: me.started - 100, ..me };
         assert_eq!(running([me, earlier]), [true, false]);
         assert!(stop(earlier), "nothing to stop, and this test must survive");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stops_children_started_during_shutdown() {
+        // The shell ignores the polite request and answers it by starting another child.
+        let mut shell = std::process::Command::new("sh")
+            .args(["-c", "trap 'sleep 61 &' TERM; sleep 60 & while :; do sleep 0.1; done"])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let root = identify(shell.id()).unwrap();
+        let reaper = std::thread::spawn(move || shell.wait());
+        let before = Table::read().tree(vec![root]);
+        assert!(before.len() >= 2, "{before:?}");
+        assert!(stop(root));
+        reaper.join().unwrap().unwrap();
+        assert!(!running(before).contains(&true));
     }
 }

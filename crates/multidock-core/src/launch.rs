@@ -145,7 +145,7 @@ impl Launcher<'_> {
             // It ended before it could be recorded.
             Err(_) if matches!(child.try_wait(), Ok(Some(_))) => None,
             Err(error) => {
-                let _ = child.kill();
+                end(&mut child);
                 return Err(error);
             }
         };
@@ -184,13 +184,15 @@ impl Launcher<'_> {
         let session = match self.record(account, agent, launch, child.id()) {
             Ok(session) => session,
             Err(error) => {
-                let _ = child.kill();
+                end(&mut child);
                 return Err(error);
             }
         };
         if let Err(reason) = settle(agent, launch, &mut child) {
-            process::stop(session.process);
-            let _ = child.wait();
+            if !end(&mut child) {
+                // Still listed, so the user can see it and try again.
+                return Err(Error::StopFailed(session.id));
+            }
             Sessions::new(self.paths).forget(&session)?;
             return Err(Error::FolderIgnored {
                 agent: agent.name.clone(),
@@ -236,12 +238,17 @@ impl Launcher<'_> {
                 Err(_) => break,
             }
         }
-        if let Some(id) = process::identify(child.id()) {
-            process::stop(id);
-        }
-        let _ = child.wait();
+        end(&mut child);
         Ok(None)
     }
+}
+
+/// Stops a process we started, with everything it started. Returns whether it worked.
+fn end(child: &mut Child) -> bool {
+    let stopped = process::identify(child.id()).is_none_or(process::stop);
+    // Clears its entry in the process table, without waiting for one that is stuck.
+    let _ = child.try_wait();
+    stopped
 }
 
 /// Waits until a desktop app is visibly using the account's folder.

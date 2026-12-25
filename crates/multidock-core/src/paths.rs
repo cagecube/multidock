@@ -60,7 +60,7 @@ impl Paths {
     pub fn prepare_agent_data(&self, account_name: &str, agent_id: &str) -> Result<PathBuf> {
         let account = self.account(account_name)?;
         private_folder(&account)?;
-        let data = account.join(agent_id);
+        let data = account.join(name::folder_for(agent_id)?);
         private_folder(&data)?;
         Ok(data)
     }
@@ -85,12 +85,12 @@ pub fn private_folder(path: &Path) -> Result<()> {
         Ok(found) if found.file_type().is_symlink() => {
             return Err(Error::LinkedFolder(path.to_path_buf()));
         }
-        Ok(_) => return restrict(path, false),
+        Ok(_) => return restrict(path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(Error::io(path)(error)),
     }
     create_private(path)?;
-    restrict(path, true)
+    restrict(path)
 }
 
 #[cfg(unix)]
@@ -103,7 +103,7 @@ fn create_private(path: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn restrict(path: &Path, _created: bool) -> Result<()> {
+fn restrict(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(path).map_err(Error::io(path))?.permissions().mode();
     if mode & 0o777 != 0o700 {
@@ -120,35 +120,47 @@ fn create_private(path: &Path) -> Result<()> {
     }
 }
 
-/// Replaces inherited access with full control for the current user and the system.
+/// Gives full control to the current user and the system, and to nobody else.
 #[cfg(windows)]
-fn restrict(path: &Path, created: bool) -> Result<()> {
-    if !created {
-        return Ok(());
-    }
+fn restrict(path: &Path) -> Result<()> {
     let failed = |reason: String| Error::Permissions { path: path.to_path_buf(), reason };
-    let variable =
-        |name: &str| std::env::var(name).map_err(|_| failed(format!("the variable {name} is not set")));
-    let system = PathBuf::from(variable("SystemRoot")?).join("System32");
-    let user = std::process::Command::new(system.join("whoami.exe"))
-        .output()
-        .map_err(|error| failed(error.to_string()))?;
-    let user = String::from_utf8_lossy(&user.stdout).trim().to_string();
-    if user.is_empty() {
-        return Err(failed("Windows didn't report the current user".into()));
+    let system = std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32"))
+        .ok_or_else(|| failed("the variable SystemRoot is not set".into()))?;
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let output = std::process::Command::new(system.join(program))
+            .args(args)
+            .output()
+            .map_err(|error| failed(error.to_string()))?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+        if output.status.success() {
+            Ok(text(&output.stdout))
+        } else {
+            Err(failed(text(&output.stderr)))
+        }
+    };
+    static USER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let user = match USER.get() {
+        Some(user) => user,
+        None => {
+            let user = run("whoami.exe", &[])?;
+            if user.is_empty() {
+                return Err(failed("Windows didn't report the current user".into()));
+            }
+            USER.get_or_init(|| user)
+        }
+    };
+    let user = format!("{user}:(OI)(CI)F");
+    let folder = path.as_os_str();
+    let grant = ["/inheritance:r", "/grant:r", &user, "*S-1-5-18:(OI)(CI)F"];
+    // Everyone, Users and Authenticated Users, in case an older folder names them.
+    let remove = ["/remove:g", "*S-1-1-0", "*S-1-5-32-545", "*S-1-5-11"];
+    for change in [grant, remove] {
+        let args: Vec<_> =
+            std::iter::once(folder).chain(change.iter().map(|arg| (*arg).as_ref())).collect();
+        run("icacls.exe", &args)?;
     }
-    let output = std::process::Command::new(system.join("icacls.exe"))
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{user}:(OI)(CI)F"))
-        .arg("*S-1-5-18:(OI)(CI)F")
-        .output()
-        .map_err(|error| failed(error.to_string()))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(failed(String::from_utf8_lossy(&output.stderr).trim().to_string()))
-    }
+    Ok(())
 }
 
 /// Writes a private file in one step, so a crash never leaves half a file.
@@ -188,8 +200,11 @@ mod tests {
 
     #[test]
     fn traversal_never_reaches_the_disk() {
-        let (_guard, paths) = open();
+        let (guard, paths) = open();
         assert!(paths.prepare_agent_data("../../escape", "claude").is_err());
+        assert!(paths.prepare_agent_data("Work", "../../escape").is_err());
+        assert!(!guard.path().join("escape").exists());
+        fs::remove_dir(paths.accounts().join("work")).unwrap();
         assert_eq!(fs::read_dir(paths.accounts()).unwrap().count(), 0);
     }
 
@@ -224,12 +239,25 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn folders_do_not_inherit_access() {
+    fn folders_are_private_and_repaired() {
+        let icacls = |args: &[&std::ffi::OsStr]| {
+            let output = std::process::Command::new("icacls").args(args).output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout).to_string()
+        };
+        let is_private = |listing: &str| {
+            !["(I)", "Everyone", "\\Users:", "Authenticated Users"]
+                .iter()
+                .any(|text| listing.contains(text))
+        };
         let (_guard, paths) = open();
         let data = paths.prepare_agent_data("Work", "claude").unwrap();
-        let output = std::process::Command::new("icacls").arg(&data).output().unwrap();
-        let listing = String::from_utf8_lossy(&output.stdout).to_string();
-        assert!(!listing.contains("(I)"), "{listing}");
-        assert!(!listing.contains("Everyone") && !listing.contains("\\Users:"), "{listing}");
+        assert!(is_private(&icacls(&[data.as_ref()])));
+        let everyone = "*S-1-1-0:(OI)(CI)F";
+        icacls(&[data.as_ref(), "/inheritance:e".as_ref(), "/grant".as_ref(), everyone.as_ref()]);
+        assert!(!is_private(&icacls(&[data.as_ref()])));
+        paths.prepare_agent_data("Work", "claude").unwrap();
+        let listing = icacls(&[data.as_ref()]);
+        assert!(is_private(&listing), "{listing}");
     }
 }

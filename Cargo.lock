@@ -835,6 +835,7 @@ dependencies = [
  "dirs",
  "include_dir",
  "keyring",
+ "rustix",
  "serde",
  "serde_json",
  "sysinfo",

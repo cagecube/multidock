@@ -33,6 +33,7 @@ impl Setup {
         let fake = Path::new(env!("CARGO_BIN_EXE_multidock"))
             .with_file_name("examples")
             .join(format!("fake_agent{}", std::env::consts::EXE_SUFFIX));
+        build_if_missing(&fake);
         for (agent, _) in AGENTS {
             let name = format!("{agent}{}", std::env::consts::EXE_SUFFIX);
             fs::copy(&fake, root.path().join("bin").join(name)).unwrap();
@@ -105,6 +106,17 @@ impl Drop for Setup {
             let _ = child.wait();
         }
     }
+}
+
+/// `cargo test --test sessions` doesn't build examples, unlike `cargo test`.
+fn build_if_missing(fake: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if !fake.exists() {
+            let args = ["build", "--package", "multidock-cli", "--example", "fake_agent"];
+            assert!(Command::new(env!("CARGO")).args(args).status().unwrap().success());
+        }
+    });
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {

@@ -98,10 +98,12 @@ impl Agent {
                 return Err(format!("\"{folder}\" must be inside the account's folder"));
             }
         }
-        for name in self.env.keys() {
+        for name in self.env.keys().chain(&self.api_key_env) {
             if name.is_empty() || name.contains(['=', '\0']) {
-                return Err(format!("\"{name}\" is not a variable name"));
+                return Err(format!("{name:?} is not a variable name"));
             }
+        }
+        for name in self.env.keys() {
             let upper = name.to_ascii_uppercase();
             if ["_KEY", "_TOKEN", "_SECRET", "_PASSWORD"].iter().any(|end| upper.ends_with(end)) {
                 return Err(format!(
@@ -141,6 +143,7 @@ impl Agent {
             .iter()
             .filter_map(|path| match path.strip_prefix("~/") {
                 Some(rest) => home.as_ref().map(|home| home.join(rest)),
+                None if path == "~" => home.clone(),
                 None => Some(PathBuf::from(path)),
             })
             .filter(|path| path.is_absolute())
@@ -169,11 +172,13 @@ impl Catalog {
     pub fn load(paths: &Paths) -> Result<Self> {
         let mut catalog = Self::built_in()?;
         let folder = paths.custom_agents();
-        let mut files: Vec<PathBuf> = fs::read_dir(&folder)
-            .map_err(Error::io(&folder))?
-            .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| path.extension().is_some_and(|extension| extension == "toml"))
-            .collect();
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&folder).map_err(Error::io(&folder))? {
+            let path = entry.map_err(Error::io(&folder))?.path();
+            if path.extension().is_some_and(|extension| extension == "toml") {
+                files.push(path);
+            }
+        }
         files.sort();
         for path in files {
             let text = fs::read_to_string(&path).map_err(Error::io(&path))?;
@@ -253,6 +258,8 @@ mod tests {
             "folders = [\"/etc\"]",
             "running_link = \"../x\"",
             "unknown_setting = 1",
+            "api_key_env = [\"\"]",
+            "api_key_env = [\"A=B\"]",
             "env = { MY_API_KEY = \"abc\" }",
         ] {
             assert!(Agent::parse("test", &format!("{CUSTOM}\n{extra}")).is_err(), "{extra}");

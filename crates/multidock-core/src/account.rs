@@ -120,13 +120,17 @@ impl<'a> Accounts<'a> {
                 variable: variable.to_string(),
             });
         }
-        let account = self.get(account_name)?;
-        store.set(&account.name, &agent.id, variable, value)?;
+        name::folder_for(account_name)?;
         let key = KeyRef { agent: agent.id.clone(), variable: variable.to_string() };
-        self.update(account_name, |account| {
-            if !account.keys.contains(&key) {
-                account.keys.push(key);
+        // One lock covers both steps, so a deletion can't miss the new key.
+        self.change(|accounts| {
+            let index = find(accounts, account_name)
+                .ok_or_else(|| Error::UnknownAccount(account_name.to_string()))?;
+            store.set(&accounts[index].name, &agent.id, variable, value)?;
+            if !accounts[index].keys.contains(&key) {
+                accounts[index].keys.push(key);
             }
+            Ok(())
         })
     }
 
@@ -142,28 +146,34 @@ impl<'a> Accounts<'a> {
 
     /// Deletes an account and its data. Call only after the user has confirmed
     /// the result of [`Accounts::removal`], which must still be accurate.
+    ///
+    /// The account's entry goes last, so a failed deletion can be repeated.
     pub fn delete(&self, store: &dyn KeyStore, account_name: &str, confirmed: &Removal) -> Result<()> {
-        let _starting = self.paths.lock("sessions")?;
-        let account = self.get(account_name)?;
-        if Sessions::new(self.paths).list()?.iter().any(|session| session.account == account.name) {
-            return Err(Error::AccountBusy(account.name));
-        }
-        if self.removal(account_name)? != *confirmed {
-            return Err(Error::AccountChanged(account.name));
-        }
-        for key in &account.keys {
-            store.delete(&account.name, &key.agent, &key.variable)?;
-        }
-        match fs::symlink_metadata(&confirmed.folder) {
-            Ok(found) if found.file_type().is_symlink() => {
-                return Err(Error::LinkedFolder(confirmed.folder.clone()));
-            }
-            Ok(_) => fs::remove_dir_all(&confirmed.folder).map_err(Error::io(&confirmed.folder))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::io(&confirmed.folder)(error)),
-        }
+        let sessions = Sessions::new(self.paths);
+        let _starting = sessions.lock()?;
+        name::folder_for(account_name)?;
         self.change(|accounts| {
-            accounts.retain(|known| known.name != account.name);
+            let index = find(accounts, account_name)
+                .ok_or_else(|| Error::UnknownAccount(account_name.to_string()))?;
+            let account = accounts[index].clone();
+            if sessions.list_locked()?.iter().any(|session| session.account == account.name) {
+                return Err(Error::AccountBusy(account.name));
+            }
+            if self.removal(account_name)? != *confirmed {
+                return Err(Error::AccountChanged(account.name));
+            }
+            match fs::symlink_metadata(&confirmed.folder) {
+                Ok(found) if found.file_type().is_symlink() => {
+                    return Err(Error::LinkedFolder(confirmed.folder.clone()));
+                }
+                Ok(_) => fs::remove_dir_all(&confirmed.folder).map_err(Error::io(&confirmed.folder))?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(Error::io(&confirmed.folder)(error)),
+            }
+            for key in &account.keys {
+                store.delete(&account.name, &key.agent, &key.variable)?;
+            }
+            accounts.remove(index);
             Ok(())
         })
     }
@@ -276,6 +286,22 @@ mod tests {
         let old = accounts.removal("Work").unwrap();
         accounts.add_agent("Work", catalog.get("codex").unwrap()).unwrap();
         assert!(accounts.delete(&FakeKeychain::default(), "Work", &old).is_err());
+        assert_eq!(accounts.list().unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_deletion_keeps_the_keys() {
+        let (guard, paths) = open();
+        let accounts = Accounts::new(&paths);
+        let catalog = Catalog::built_in().unwrap();
+        let store = FakeKeychain::default();
+        accounts.create("Work", Isolation::Profile).unwrap();
+        accounts.set_key(&store, "Work", catalog.get("codex").unwrap(), "OPENAI_API_KEY", "x").unwrap();
+        std::os::unix::fs::symlink(guard.path(), paths.accounts().join("work")).unwrap();
+        let removal = accounts.removal("Work").unwrap();
+        assert!(matches!(accounts.delete(&store, "Work", &removal), Err(Error::LinkedFolder(_))));
+        assert_eq!(store.0.borrow().len(), 1);
         assert_eq!(accounts.list().unwrap().len(), 1);
     }
 }

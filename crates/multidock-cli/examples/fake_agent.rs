@@ -13,7 +13,9 @@ fn main() {
     }
     let Some(out) = std::env::var_os("FAKE_AGENT_OUT").map(PathBuf::from) else { return };
     let program = std::env::current_exe().unwrap();
-    let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let env: std::collections::BTreeMap<String, String> = std::env::vars_os()
+        .map(|(name, value)| (name.to_string_lossy().into(), value.to_string_lossy().into()))
+        .collect();
     let report = serde_json::json!({
         "args": args,
         "env": env,

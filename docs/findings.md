@@ -108,13 +108,13 @@ Unless the account sets them itself. The files in `agents/` hold the working lis
 
 ## Stage 2 check on Linux
 
-Run on the same Ubuntu computer, through the `multidock` command, as an ordinary user:
+Run on the same Ubuntu computer, as an ordinary user. The first four used the `multidock` command:
 
 - All five agents started under two accounts, each in its own folder.
 - Codex kept a different made-up API key for each account, and separate later runs found them.
 - Two Codex sessions ran at once in two terminals. `list` showed both and `stop` ended each one.
 - Two Claude desktop accounts, launched at the same moment, opened 10 seconds apart and shared one encryption key. Chromium's sandbox stayed on.
-- A made-up API key was saved, read and deleted in a real GNOME Keyring.
+- A made-up API key was saved, read and deleted in a real GNOME Keyring, by a test of the core library. No command saves keys yet.
 
 ## Still needs a person or another computer
 

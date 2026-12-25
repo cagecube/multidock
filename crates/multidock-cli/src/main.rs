@@ -58,7 +58,7 @@ fn main() -> ExitCode {
         Commands::Doctor => doctor(),
     };
     result.unwrap_or_else(|error| {
-        eprintln!("multidock: {error}");
+        eprintln!("multidock: {}", printable(&error.to_string()));
         ExitCode::FAILURE
     })
 }
@@ -167,7 +167,10 @@ fn doctor() -> Result<ExitCode> {
     let paths = Paths::from_system()?;
     let catalog = Catalog::load(&paths)?;
     println!("Multidock {} on {SYSTEM}", env!("CARGO_PKG_VERSION"));
-    println!("Account data: {} (only your user can open it)", paths.root().display());
+    println!(
+        "Account data: {} (only your user can open it)",
+        printable(&paths.root().display().to_string())
+    );
     println!("{PROFILE_NOTICE}");
 
     println!("\nAgents");
@@ -181,12 +184,12 @@ fn doctor() -> Result<ExitCode> {
                 Err(_) => "not installed".to_string(),
             }
         };
-        println!("  {:15} {state}", agent.id);
+        println!("  {:15} {}", agent.id, printable(&state));
         if !agent.separates_accounts() {
             println!("  {:15} Warning: accounts share this agent's login and settings.", "");
         }
         if let Some(note) = &agent.note {
-            println!("  {:15} {note}", "");
+            println!("  {:15} {}", "", printable(note));
         }
     }
 
@@ -209,7 +212,7 @@ fn doctor() -> Result<ExitCode> {
                 Ok(None) => "login unknown, open the agent to check".to_string(),
                 Err(error) => error.to_string(),
             };
-            println!("    {id:15} {state}");
+            println!("    {id:15} {}", printable(&state));
         }
     }
 
@@ -237,7 +240,7 @@ fn duration(time: Duration) -> String {
     }
 }
 
-/// Stops a folder or variable name from sending control codes to the terminal.
+/// Stops text from a file or folder name from sending control codes to the terminal.
 fn printable(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
 }
