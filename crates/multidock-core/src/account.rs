@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -199,20 +199,38 @@ impl<'a> Accounts<'a> {
             if self.removal(account_name)? != *confirmed {
                 return Err(Error::AccountChanged(account.name));
             }
-            match fs::symlink_metadata(&confirmed.folder) {
-                Ok(found) if found.file_type().is_symlink() => {
-                    return Err(Error::LinkedFolder(confirmed.folder.clone()));
-                }
-                Ok(_) => fs::remove_dir_all(&confirmed.folder).map_err(Error::io(&confirmed.folder))?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(Error::io(&confirmed.folder)(error)),
-            }
-            for key in &account.keys {
-                store.delete(&account.name, &key.agent, &key.variable)?;
-            }
+            erase(store, &account, &confirmed.folder)?;
             accounts.remove(index);
             Ok(())
         })
+    }
+
+    /// Deletes every account, its keys, and everything else Multidock saved.
+    /// Call only after the user has confirmed these accounts.
+    pub fn delete_everything(store: &dyn KeyStore, paths: Paths, confirmed: &[Account]) -> Result<()> {
+        {
+            // Held until the data is gone, so no agent starts and no account is added meanwhile.
+            let sessions = Sessions::new(&paths);
+            let _starting = sessions.lock()?;
+            let _changing = paths.lock("accounts")?;
+            let _others = [paths.lock("agents")?, paths.lock("settings")?, paths.lock("bin")?];
+            let accounts = Accounts::new(&paths);
+            if let Some(session) = sessions.list_locked()?.into_iter().next() {
+                return Err(Error::AccountBusy(session.account));
+            }
+            let mut left = accounts.list()?;
+            if left != confirmed {
+                return Err(Error::AccountsChanged);
+            }
+            // The list is saved after each one, so a failed deletion can be repeated.
+            while let Some(account) = left.first() {
+                erase(store, account, &paths.account(&account.name)?)?;
+                left.remove(0);
+                accounts.save(&left)?;
+            }
+            paths.clear()?;
+        }
+        paths.remove_empty()
     }
 
     fn update(&self, account_name: &str, edit: impl FnOnce(&mut Account)) -> Result<()> {
@@ -231,11 +249,31 @@ impl<'a> Accounts<'a> {
         let before = accounts.clone();
         let result = edit(&mut accounts)?;
         if accounts != before {
-            let bytes = serde_json::to_vec_pretty(&accounts).expect("accounts always serialize");
-            write_private(&self.file(), &bytes)?;
+            self.save(&accounts)?;
         }
         Ok(result)
     }
+
+    fn save(&self, accounts: &[Account]) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(accounts).expect("accounts always serialize");
+        write_private(&self.file(), &bytes)
+    }
+}
+
+/// Deletes an account's folder and keys.
+fn erase(store: &dyn KeyStore, account: &Account, folder: &Path) -> Result<()> {
+    match fs::symlink_metadata(folder) {
+        Ok(found) if found.file_type().is_symlink() => {
+            return Err(Error::LinkedFolder(folder.to_path_buf()));
+        }
+        Ok(_) => fs::remove_dir_all(folder).map_err(Error::io(folder))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(Error::io(folder)(error)),
+    }
+    for key in &account.keys {
+        store.delete(&account.name, &key.agent, &key.variable)?;
+    }
+    Ok(())
 }
 
 fn check_color(color: &str) -> Result<()> {
@@ -289,6 +327,35 @@ mod tests {
         assert!(matches!(accounts.create("client-a", Isolation::Profile), Err(Error::AccountExists(_))));
         assert_eq!(accounts.get("CLIENT_A").unwrap().name, "Client A");
         assert!(matches!(accounts.get("Other"), Err(Error::UnknownAccount(_))));
+    }
+
+    #[test]
+    fn deletes_everything_except_files_of_others() {
+        let (_guard, paths) = open();
+        let store = FakeKeychain::default();
+        let catalog = Catalog::built_in().unwrap();
+        let root = paths.root().to_path_buf();
+        for name in ["Work", "Home"] {
+            Accounts::new(&paths).create(name, Isolation::Profile).unwrap();
+            let codex = catalog.get("codex").unwrap();
+            Accounts::new(&paths).set_key(&store, name, codex, "OPENAI_API_KEY", "secret").unwrap();
+            paths.prepare_agent_data(name, "codex").unwrap();
+        }
+        fs::write(root.join("mine.txt"), "").unwrap();
+        let confirmed = Accounts::new(&paths).list().unwrap();
+        let outdated = Accounts::delete_everything(&store, paths.clone(), &confirmed[..1]);
+        assert!(matches!(outdated, Err(Error::AccountsChanged)));
+        assert_eq!(Accounts::new(&paths).list().unwrap(), confirmed);
+        assert_eq!(store.0.borrow().len(), 2);
+        Accounts::delete_everything(&store, paths, &confirmed).unwrap();
+        assert!(store.0.borrow().is_empty());
+        let left: Vec<_> =
+            fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(left, ["mine.txt"]);
+
+        fs::remove_file(root.join("mine.txt")).unwrap();
+        Accounts::delete_everything(&store, Paths::open(root.clone()).unwrap(), &[]).unwrap();
+        assert!(!root.exists());
     }
 
     #[test]

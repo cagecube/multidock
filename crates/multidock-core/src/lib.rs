@@ -6,6 +6,7 @@
 
 pub mod account;
 pub mod agent;
+pub mod appimage;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod bar;
 pub mod browser;

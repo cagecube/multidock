@@ -62,6 +62,12 @@ enum Commands {
     },
     /// Check agents, accounts and this computer
     Doctor,
+    /// Delete every account and everything else Multidock saved
+    RemoveData {
+        /// Don't ask first
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -79,6 +85,7 @@ fn main() -> ExitCode {
         Commands::List => list(),
         Commands::Stop { session } => stop(&session),
         Commands::Doctor => doctor(),
+        Commands::RemoveData { yes } => remove_data(yes),
     };
     result.unwrap_or_else(|error| {
         eprintln!("multidock: {}", printable(&error.to_string()));
@@ -240,6 +247,43 @@ fn stop(id: &str) -> Result<ExitCode> {
     let paths = Paths::from_system()?;
     let session = Sessions::new(&paths).stop(id)?;
     println!("Stopped {}.", session.id);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn remove_data(confirmed: bool) -> Result<ExitCode> {
+    let paths = Paths::from_system()?;
+    let accounts = Accounts::new(&paths).list()?;
+    let root = printable(&paths.root().display().to_string());
+    println!("This deletes for good, with every login, setting and agent history inside:");
+    for account in &accounts {
+        let keys = match account.keys.len() {
+            0 => String::new(),
+            1 => ", and 1 key in the system keychain".to_string(),
+            count => format!(", and {count} keys in the system keychain"),
+        };
+        println!("  Account {}{keys}", account.name);
+    }
+    println!("  Multidock's data in {root}");
+    if std::fs::read_dir(paths.custom_agents()).is_ok_and(|mut files| files.next().is_some()) {
+        println!("  The agent files you added there");
+    }
+    println!("Installed agents, projects and shortcuts stay.");
+    if !confirmed {
+        if !std::io::stdin().is_terminal() {
+            eprintln!("multidock: Nothing was deleted. Add --yes to delete without a question.");
+            return Ok(ExitCode::FAILURE);
+        }
+        print!("Type \"delete\" to continue: ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if answer.trim() != "delete" {
+            println!("Nothing was deleted.");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    Accounts::delete_everything(&SystemKeychain, paths, &accounts)?;
+    println!("Deleted. If the Multidock app is open, close it and open it again.");
     Ok(ExitCode::SUCCESS)
 }
 

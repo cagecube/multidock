@@ -112,7 +112,7 @@ impl Launcher<'_> {
         args: &[OsString],
         starting: impl FnOnce(&Session),
     ) -> Result<Outcome> {
-        let launch = self.prepare(account, agent, project, args, std::env::vars_os())?;
+        let launch = self.prepare(account, agent, project, args, environment::inherited())?;
         Accounts::new(self.paths).add_agent(&account.name, agent)?;
         match agent.kind {
             Kind::Terminal => self.run_terminal(account, agent, &launch, starting),
@@ -256,9 +256,8 @@ impl Launcher<'_> {
             return Ok(None);
         }
         let args: Vec<OsString> = agent.status_args.iter().map(OsString::from).collect();
-        let launch = self.prepare(account, agent, self.paths.root(), &args, std::env::vars_os())?;
-        let mut child = launch
-            .command()
+        let launch = self.prepare(account, agent, self.paths.root(), &args, environment::inherited())?;
+        let mut child = process::without_window(&mut launch.command())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

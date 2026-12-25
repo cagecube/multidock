@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::environment;
+use crate::process::without_window;
 
 const BROWSER: &str = "BROWSER";
 /// The user's own `BROWSER`, for links that aren't sign-in pages.
@@ -186,8 +187,10 @@ pub fn open(link: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-fn open_normally(link: &str) -> io::Result<()> {
+/// Opens a page in the browser that the user normally uses.
+pub fn open_normally(link: &str) -> io::Result<()> {
     let user = std::env::var_os(USER_BROWSER).filter(|value| !value.is_empty());
+    let env = crate::environment::inherited();
     let mut system = if cfg!(windows) {
         let mut command = Command::new("rundll32");
         command.args(["url.dll,FileProtocolHandler", link]);
@@ -197,6 +200,7 @@ fn open_normally(link: &str) -> io::Result<()> {
         command.arg(link);
         command
     };
+    system.env_clear().envs(env.clone());
     // xdg-open follows BROWSER too, and must not come back here.
     match &user {
         Some(user) => system.env(BROWSER, user),
@@ -208,7 +212,7 @@ fn open_normally(link: &str) -> io::Result<()> {
         .filter_map(|entry| {
             let (program, args) = browser_command(entry.to_str()?, link)?;
             let mut command = Command::new(program);
-            command.args(args);
+            command.args(args).env_clear().envs(env.clone());
             Some(command)
         })
         .collect();
@@ -271,7 +275,8 @@ fn default_browser() -> Option<String> {
     } else {
         ("xdg-settings", &["get", "default-web-browser"])
     };
-    let output = Command::new(program).args(args).stdin(Stdio::null()).output().ok()?;
+    let mut command = Command::new(program);
+    let output = without_window(&mut command).args(args).stdin(Stdio::null()).output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     if cfg!(target_os = "macos") { https_handler(&text) } else { Some(text) }
 }

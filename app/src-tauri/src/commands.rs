@@ -5,10 +5,12 @@ use std::process::{Command, Stdio};
 
 use multidock_core::account::{Account, Accounts, COLORS, Isolation, KeyRef, Removal};
 use multidock_core::agent::{Agent, Catalog, CustomAgent, Kind, SYSTEM};
-use multidock_core::browser::PrivateBrowser;
+use multidock_core::browser::{self, PrivateBrowser};
+use multidock_core::environment;
 use multidock_core::keys::SystemKeychain;
 use multidock_core::launch::Launcher;
 use multidock_core::paths::Paths;
+use multidock_core::process::without_window;
 use multidock_core::session::Sessions;
 use multidock_core::settings::{Settings, Theme};
 use multidock_core::shortcut;
@@ -170,7 +172,7 @@ pub fn check_update() -> Reply<Option<update::Update>> {
 
 #[tauri::command(async)]
 pub fn open_update_page() -> Reply<()> {
-    tauri_plugin_opener::open_url(update::page(), None::<&str>).map_err(text)
+    browser::open_normally(&update::page()).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -238,7 +240,7 @@ pub fn start_agent(app: &AppHandle, agent: &str, account: &str, sign_in: bool) -
     let agent = catalog.get(agent).map_err(text)?;
     let account = Accounts::new(paths).get(account).map_err(text)?;
     let settings = Settings::load(paths).map_err(text)?;
-    let multidock = multidock()?;
+    let multidock = multidock(paths)?;
     let request = Request {
         agent: agent.id.clone(),
         project: project_for(&settings, &account.name),
@@ -255,7 +257,7 @@ pub fn start_agent(app: &AppHandle, agent: &str, account: &str, sign_in: bool) -
         link_opener: None,
         account_row: false,
     };
-    launcher.prepare(&account, agent, &request.project, &[], std::env::vars_os()).map_err(text)?;
+    launcher.prepare(&account, agent, &request.project, &[], environment::inherited()).map_err(text)?;
 
     match agent.kind {
         Kind::Terminal => Terminal::choose(settings.terminal.as_deref())
@@ -269,12 +271,7 @@ pub fn start_agent(app: &AppHandle, agent: &str, account: &str, sign_in: bool) -
 fn open_desktop(multidock: &std::path::Path, request: &Request) -> Reply<()> {
     let mut command = Command::new(multidock);
     command.args(request.args()).stdin(Stdio::null()).stdout(Stdio::null());
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    }
-    let output = command.stderr(Stdio::piped()).output().map_err(text)?;
+    let output = without_window(&mut command).stderr(Stdio::piped()).output().map_err(text)?;
     if output.status.success() {
         return Ok(());
     }
@@ -332,7 +329,8 @@ pub fn create_shortcut(state: State<App>, agent: String, account: String) -> Rep
     let catalog = Catalog::load(paths).map_err(text)?;
     let account = Accounts::new(paths).get(&account).map_err(text)?;
     let project = project_for(&Settings::load(paths).map_err(text)?, &account.name);
-    shortcut::create(&multidock()?, &account, catalog.get(&agent).map_err(text)?, &project).map_err(text)
+    shortcut::create(&multidock(paths)?, &account, catalog.get(&agent).map_err(text)?, &project)
+        .map_err(text)
 }
 
 #[tauri::command(async)]

@@ -8,6 +8,17 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal,
 
 const GRACE: Duration = Duration::from_secs(5);
 
+/// Keeps Windows from opening a console window for a program that only answers
+/// a question. The app has no console that such a program could share.
+pub fn without_window(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// One exact process. The start time tells it apart from a later process that
 /// was given the same ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

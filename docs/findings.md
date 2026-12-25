@@ -140,6 +140,17 @@ The real app ran in a virtual display with XTerm, as an ordinary user:
 
 Not tested: other terminals, the tray icon on a real desktop, and anything on macOS or Windows beyond building and the automated tests.
 
+## Stage 5 check on Linux
+
+The first packages were built on Ubuntu 24.04 and tried in virtual displays:
+
+- The `.deb` installed, opened its window and uninstalled. Account data stayed.
+- `multidock remove-data` deleted nothing without an answer, and everything with `--yes`.
+- The AppImage opened on Ubuntu with X11, and on a current Arch Linux with Wayland (sway, drawing in software). A real graphics card is untested.
+- From the AppImage, a stand-in for Claude Code opened in XTerm with the account row, without any of the AppImage's variables.
+
+The workflow in `.github/workflows/release.yml` repeats the install, launch and uninstall test for every package. See [releasing.md](releasing.md).
+
 ## Still needs a person or another computer
 
 1. Sign in to two real accounts of one agent, restart, and confirm both are still signed in.

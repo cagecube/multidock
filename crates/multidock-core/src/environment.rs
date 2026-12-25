@@ -1,9 +1,16 @@
 use std::ffi::OsString;
 
 use crate::agent::Agent;
+use crate::appimage;
 
 /// Windows treats `Path` and `PATH` as the same variable.
 const IGNORE_CASE: bool = cfg!(windows);
+
+/// The variables that this process was started with, for starting other programs.
+pub fn inherited() -> Vec<(OsString, OsString)> {
+    let variables = std::env::vars_os().collect();
+    if cfg!(target_os = "linux") { appimage::clean(variables) } else { variables }
+}
 
 /// Removes every variable that could carry another account into a session.
 ///
