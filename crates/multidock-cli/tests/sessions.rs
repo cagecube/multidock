@@ -320,6 +320,9 @@ fn a_desktop_agent_is_free_of_the_terminal() {
         }
     }
     let mut shell = pair.slave.spawn_command(command).unwrap();
+    // On macOS, the shell can't exit while the terminal holds unread text.
+    let mut screen = pair.master.try_clone_reader().unwrap();
+    std::thread::spawn(move || std::io::copy(&mut screen, &mut std::io::sink()));
     let started = Instant::now();
     while !ready.exists() && started.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(50));
