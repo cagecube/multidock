@@ -40,6 +40,10 @@ pub struct Agent {
     /// Arguments placed before the user's own. `{data}` is the account's folder.
     #[serde(default)]
     pub args: Vec<String>,
+    /// Added after `args` on Linux, to use the keyring on desktops that the agent
+    /// doesn't recognise. KDE is left out because it has a keyring of its own.
+    #[serde(default)]
+    pub keyring_args: Vec<String>,
     /// Variables to set. `{data}` is the account's folder.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
