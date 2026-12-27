@@ -2376,7 +2376,7 @@ dependencies = [
 
 [[package]]
 name = "multidock-app"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "multidock-core",
  "semver",
@@ -2393,7 +2393,7 @@ dependencies = [
 
 [[package]]
 name = "multidock-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2405,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "multidock-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "dirs 6.0.0",
  "include_dir",
