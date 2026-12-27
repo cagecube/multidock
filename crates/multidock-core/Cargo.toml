@@ -20,6 +20,7 @@ which = "8"
 
 [target.'cfg(unix)'.dependencies]
 portable-pty = "0.9"
+process-wrap = { version = "11", default-features = false, features = ["std", "process-session"] }
 rustix = { version = "1", features = ["process", "termios"] }
 signal-hook = "0.3"
 

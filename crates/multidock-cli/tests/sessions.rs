@@ -284,6 +284,64 @@ fn sign_in_pages_open_only_in_a_private_window() {
     assert!(!setup.path("out").join("private").exists());
 }
 
+/// Claude desktop starts the user's shell to read its settings. That shell stops
+/// itself and the app if they still belong to the terminal Multidock runs in.
+#[cfg(unix)]
+#[test]
+fn a_desktop_agent_is_free_of_the_terminal() {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new();
+    let program = setup.path("bin").join("desk");
+    let ready = setup.path("out").join("ready");
+    let release = setup.path("out").join("release");
+    let script = format!(
+        "#!/bin/sh\nbash -ic true\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.1; done\n",
+        ready.display(),
+        release.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let agent = "id = \"desk\"\nname = \"Desk\"\nkind = \"desktop\"\ncommand = [\"desk\"]\n\
+                 start_gap_seconds = 1\n";
+    fs::write(setup.paths().custom_agents().join("desk.toml"), agent).unwrap();
+
+    let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+    // As from a terminal: a shell stays in front while the agent runs.
+    let plain = setup.command(&["run", "desk", "Work"]);
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", "\"$0\" \"$@\"; sleep 60"]);
+    command.arg(plain.get_program());
+    command.args(plain.get_args());
+    for (name, value) in plain.get_envs() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        }
+    }
+    let mut shell = pair.slave.spawn_command(command).unwrap();
+    // On macOS, the shell can't exit while the terminal holds unread text.
+    let mut screen = pair.master.try_clone_reader().unwrap();
+    std::thread::spawn(move || std::io::copy(&mut screen, &mut std::io::sink()));
+    let started = Instant::now();
+    while !ready.exists() && started.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let was_ready = ready.exists();
+    wait_until("multidock to finish", || {
+        started.elapsed() > Duration::from_secs(3) || setup.session_count() == 1
+    });
+    // Closing the terminal must not close the agent either.
+    shell.kill().unwrap();
+    shell.wait().unwrap();
+    drop(pair);
+    std::thread::sleep(Duration::from_millis(500));
+    let still_open = setup.session_count() == 1;
+    fs::write(&release, "").unwrap();
+    assert!(was_ready, "the agent was stopped by the terminal");
+    assert!(still_open, "the agent closed with the terminal");
+}
+
 /// Runs `multidock` in a terminal of 24 rows and returns what it showed.
 #[cfg(unix)]
 fn in_terminal(setup: &Setup, agent: &str, args: &[&str]) -> (String, u32) {

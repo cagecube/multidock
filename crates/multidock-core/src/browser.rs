@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::environment;
-use crate::process::without_window;
+use crate::process::{detach, without_window};
 
 const BROWSER: &str = "BROWSER";
 /// The user's own `BROWSER`, for links that aren't sign-in pages.
@@ -240,13 +240,6 @@ fn browser_command(entry: &str, link: &str) -> Option<(PathBuf, Vec<String>)> {
         args.push(link.to_string());
     }
     Some((program, args))
-}
-
-/// Lets a process outlive the agent and stay out of its terminal.
-fn detach(command: &mut Command) -> &mut Command {
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
 }
 
 fn is_sign_in(link: &str, hosts: &str) -> bool {

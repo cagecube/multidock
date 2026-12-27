@@ -93,9 +93,12 @@ impl Launcher<'_> {
         if let Some(opener) = self.link_opener.as_ref().filter(|_| !agent.sign_in_hosts.is_empty()) {
             browser::redirect(&mut env, opener, &agent.sign_in_hosts);
         }
+        let keyring_args =
+            if needs_keyring_args(&env) { agent.keyring_args.clone() } else { Vec::new() };
         let args = agent
             .args_for(data_text)
             .into_iter()
+            .chain(keyring_args)
             .map(OsString::from)
             .chain(args.iter().cloned())
             .collect();
@@ -208,11 +211,7 @@ impl Launcher<'_> {
             });
         }
 
-        let mut command = launch.command();
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command
+        let mut child = process::detach(&mut launch.command())
             .spawn()
             .map_err(|source| Error::LaunchFailed { agent: agent.name.clone(), source })?;
         let session = match self.record(account, agent, launch, child.id()) {
@@ -315,6 +314,13 @@ fn settle(agent: &Agent, launch: &Launch, child: &mut Child) -> std::result::Res
 
 fn points_to(link: &Path, pid: u32) -> bool {
     std::fs::read_link(link).is_ok_and(|target| target.to_string_lossy().ends_with(&format!("-{pid}")))
+}
+
+fn needs_keyring_args(env: &[(OsString, OsString)]) -> bool {
+    let is_kde = env.iter().any(|(name, value)| {
+        name == "XDG_CURRENT_DESKTOP" && value.to_string_lossy().split(':').any(|part| part == "KDE")
+    });
+    cfg!(target_os = "linux") && !is_kde
 }
 
 #[cfg(test)]
@@ -424,8 +430,21 @@ mod tests {
         let account = setup.account("Work", Isolation::Profile);
         let launch = setup.prepare(&account, &setup.agent("claude-desktop"), &[]).unwrap();
         let expected = format!("--user-data-dir={}/app", launch.data.display());
-        assert_eq!(launch.args, [OsString::from(expected)]);
+        assert_eq!(launch.args[0], OsString::from(expected));
         assert!(launch.data.join("app").is_dir());
+    }
+
+    #[test]
+    fn keyring_arguments_are_for_linux_desktops_other_than_kde() {
+        let on = |desktop: &str| needs_keyring_args(&[("XDG_CURRENT_DESKTOP".into(), desktop.into())]);
+        let linux = cfg!(target_os = "linux");
+        assert_eq!([on("Hyprland"), on("ubuntu:GNOME"), needs_keyring_args(&[])], [linux; 3]);
+        assert!(!on("KDE") && !on("X-Custom:KDE"));
+
+        let setup = Setup::new();
+        let account = setup.account("Work", Isolation::Profile);
+        let launch = setup.prepare(&account, &setup.agent("claude-desktop"), &[]).unwrap();
+        assert_eq!(launch.args.contains(&"--password-store=gnome-libsecret".into()), linux);
     }
 
     #[test]

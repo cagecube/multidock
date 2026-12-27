@@ -2376,7 +2376,7 @@ dependencies = [
 
 [[package]]
 name = "multidock-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "multidock-core",
  "semver",
@@ -2393,7 +2393,7 @@ dependencies = [
 
 [[package]]
 name = "multidock-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2405,13 +2405,14 @@ dependencies = [
 
 [[package]]
 name = "multidock-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs 6.0.0",
  "include_dir",
  "keyring",
  "mslnk",
  "portable-pty",
+ "process-wrap",
  "rustix",
  "serde",
  "serde_json",
@@ -3099,6 +3100,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "process-wrap"
+version = "11.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a09c5e166b18572c1a5a18ba88b6626bb6c869fb63f1f20da7246b173e9e140"
+dependencies = [
+ "indexmap 2.15.0",
+ "nix 0.32.0",
 ]
 
 [[package]]

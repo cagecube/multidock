@@ -3,6 +3,8 @@ name = "Claude desktop"
 kind = "desktop"
 command = ["claude-desktop"]
 args = ["--user-data-dir={data}/app"]
+# Without this, Claude finds no keyring under Hyprland and doesn't keep the sign-in.
+keyring_args = ["--password-store=gnome-libsecret"]
 folders = ["app", "claude"]
 supported_on = ["linux"]
 tested_on = ["linux"]

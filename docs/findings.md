@@ -151,6 +151,20 @@ The first packages were built on Ubuntu 24.04 and tried in virtual displays:
 
 The workflow in `.github/workflows/release.yml` repeats the install, launch and uninstall test for every package. See [releasing.md](releasing.md).
 
+## Claude desktop started from a terminal
+
+Version 0.1.0 lost Claude desktop after about 10 seconds when Multidock itself had been opened from a terminal. This happened on Arch with Hyprland.
+
+- Claude runs the user's shell to read its settings. An interactive shell asks for the terminal, and one in the background gets stopped, together with the app that started it.
+- Multidock gave the app a process group of its own, but left it in the terminal's session. Once `multidock run` ended, the system sent the stopped group a hang-up signal, and Claude quit.
+- Since 0.1.1, desktop agents, terminals and browsers start in a session of their own. A test repeats the failure with a stand-in for the agent.
+
+## Claude desktop's sign-in under Hyprland
+
+- **Tested:** with GNOME Keyring running and `XDG_CURRENT_DESKTOP=Hyprland`, Claude logs that encryption isn't available and that the "session will not persist". With `GNOME` it doesn't.
+- With `--password-store=gnome-libsecret`, the warning is gone under Hyprland too. Multidock adds this on every Linux desktop except KDE, which has its own keyring.
+- **Untested:** a real sign-in that survives a restart, and KDE.
+
 ## Still needs a person or another computer
 
 1. Sign in to two real accounts of one agent, restart, and confirm both are still signed in.
