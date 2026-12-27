@@ -208,11 +208,7 @@ impl Launcher<'_> {
             });
         }
 
-        let mut command = launch.command();
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command
+        let mut child = process::detach(&mut launch.command())
             .spawn()
             .map_err(|source| Error::LaunchFailed { agent: agent.name.clone(), source })?;
         let session = match self.record(account, agent, launch, child.id()) {

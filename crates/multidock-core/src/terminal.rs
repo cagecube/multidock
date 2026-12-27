@@ -2,11 +2,12 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Paths;
+use crate::process::detach;
 use crate::{Error, Result};
 
 /// One start of an agent through the `multidock` command.
@@ -125,11 +126,8 @@ impl Terminal {
         command.env_clear().envs(crate::environment::inherited());
         // The Windows console is a new window for the program itself, which uses it.
         if self.id != "console" {
-            command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            detach(&mut command);
         }
-        // Keeps the window open when Multidock closes.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command.spawn().map_err(failed)?;
         // Collects its exit, so it doesn't stay in the process table.
         std::thread::spawn(move || child.wait());

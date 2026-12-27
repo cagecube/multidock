@@ -1,6 +1,7 @@
 //! Finding and stopping processes by ID and start time, never by ID alone.
 
 use std::collections::HashMap;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,21 @@ pub fn without_window(command: &mut std::process::Command) -> &mut std::process:
         std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
     }
     command
+}
+
+/// Lets a program outlive Multidock and keeps it away from Multidock's terminal.
+///
+/// A process group of its own isn't enough: a shell that the program starts in the
+/// background can still ask for the terminal, and the system then stops them all.
+pub fn detach(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(unix)]
+    {
+        use process_wrap::std::{CommandWrap, CommandWrapper, ProcessSession};
+        // Only prepares the command. The second argument isn't used.
+        let unused = CommandWrap::from(std::process::Command::new(""));
+        ProcessSession.pre_spawn(command, &unused).expect("only registers a step");
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
 }
 
 /// One exact process. The start time tells it apart from a later process that

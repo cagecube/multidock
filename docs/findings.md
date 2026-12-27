@@ -151,6 +151,14 @@ The first packages were built on Ubuntu 24.04 and tried in virtual displays:
 
 The workflow in `.github/workflows/release.yml` repeats the install, launch and uninstall test for every package. See [releasing.md](releasing.md).
 
+## Claude desktop started from a terminal
+
+Version 0.1.0 lost Claude desktop after about 10 seconds when Multidock itself had been opened from a terminal. This happened on Arch with Hyprland.
+
+- Claude runs the user's shell to read its settings. An interactive shell asks for the terminal, and one in the background gets stopped, together with the app that started it.
+- Multidock gave the app a process group of its own, but left it in the terminal's session. Once `multidock run` ended, the system sent the stopped group a hang-up signal, and Claude quit.
+- Since 0.1.1, desktop agents, terminals and browsers start in a session of their own. A test repeats the failure with a stand-in for the agent.
+
 ## Still needs a person or another computer
 
 1. Sign in to two real accounts of one agent, restart, and confirm both are still signed in.
