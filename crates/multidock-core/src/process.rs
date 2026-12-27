@@ -24,6 +24,7 @@ pub fn without_window(command: &mut std::process::Command) -> &mut std::process:
 ///
 /// A process group of its own isn't enough: a shell that the program starts in the
 /// background can still ask for the terminal, and the system then stops them all.
+/// On Windows, a program without a window of its own gets a separate hidden console.
 pub fn detach(command: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(unix)]
     {
@@ -32,7 +33,7 @@ pub fn detach(command: &mut std::process::Command) -> &mut std::process::Command
         let unused = CommandWrap::from(std::process::Command::new(""));
         ProcessSession.pre_spawn(command, &unused).expect("only registers a step");
     }
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+    without_window(command).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
 }
 
 /// One exact process. The start time tells it apart from a later process that
